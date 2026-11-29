@@ -240,3 +240,164 @@ export class InMemoryR2ArtifactStore implements R2StorageOperations {
     return f ? f.content : null;
   }
 }
+
+export class CloudflareKvArtifactStore implements R2StorageOperations {
+  private accountId: string;
+  private namespaceId: string;
+  private apiToken: string;
+  private fetchImpl: typeof fetch;
+
+  constructor(options?: {
+    accountId?: string;
+    namespaceId?: string;
+    apiToken?: string;
+    fetchImpl?: typeof fetch;
+  }) {
+    const accountId =
+      options?.accountId || process.env.CLOUDFLARE_ACCOUNT_ID || process.env.CLOUDFLARE_R2_ACCOUNT_ID || '';
+    const namespaceId = options?.namespaceId || process.env.CLOUDFLARE_KV_NAMESPACE_ID || '';
+    const apiToken = options?.apiToken || process.env.CLOUDFLARE_API_TOKEN || '';
+
+    if (!accountId || !namespaceId || !apiToken) {
+      throw new Error(
+        'Cloudflare Workers KV is not fully configured. Missing CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_KV_NAMESPACE_ID, or CLOUDFLARE_API_TOKEN.',
+      );
+    }
+
+    this.accountId = accountId.trim();
+    this.namespaceId = namespaceId.trim();
+    this.apiToken = apiToken.trim();
+    this.fetchImpl = options?.fetchImpl || fetch;
+  }
+
+  private get kvBaseUrl(): string {
+    return `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(this.accountId)}/storage/kv/namespaces/${encodeURIComponent(this.namespaceId)}`;
+  }
+
+  private get authHeaders(): Record<string, string> {
+    return {
+      Authorization: `Bearer ${this.apiToken}`,
+    };
+  }
+
+  async uploadPublishedSite(
+    slug: string,
+    htmlBundle: string,
+    options?: { customPath?: string },
+  ): Promise<PublishedArtifactInfo> {
+    const key = validateArtifactPath(slug, options?.customPath || 'index.html');
+    const bodyBuffer = Buffer.from(htmlBundle, 'utf8');
+    const resp = await this.fetchImpl(
+      `${this.kvBaseUrl}/values/${encodeURIComponent(key)}`,
+      {
+        method: 'PUT',
+        headers: {
+          ...this.authHeaders,
+          'Content-Type': 'text/html; charset=utf-8',
+        },
+        body: bodyBuffer,
+      },
+    );
+    if (!resp.ok) {
+      const errText = await resp.text().catch(() => '');
+      throw new Error(`Cloudflare KV upload failed (${resp.status}): ${errText.slice(0, 250)}`);
+    }
+    return {
+      key,
+      bytes: bodyBuffer.byteLength,
+      contentType: 'text/html; charset=utf-8',
+      uploadedAt: new Date().toISOString(),
+    };
+  }
+
+  async deletePublishedSite(slug: string): Promise<boolean> {
+    const safeSlug = validateSiteSlug(slug);
+    const prefix = `sites/${safeSlug}/`;
+    try {
+      const listResp = await this.fetchImpl(
+        `${this.kvBaseUrl}/keys?prefix=${encodeURIComponent(prefix)}`,
+        { method: 'GET', headers: this.authHeaders },
+      );
+      if (listResp.ok) {
+        const payload = (await listResp.json()) as { result?: Array<{ name?: string }> };
+        const names = (payload.result || []).map((k) => k.name).filter((n): n is string => Boolean(n));
+        if (names.length > 0) {
+          const delBulk = await this.fetchImpl(`${this.kvBaseUrl}/bulk/delete`, {
+            method: 'POST',
+            headers: {
+              ...this.authHeaders,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify(names),
+          });
+          return delBulk.ok;
+        }
+      }
+      const delSingle = await this.fetchImpl(
+        `${this.kvBaseUrl}/values/${encodeURIComponent(`sites/${safeSlug}/index.html`)}`,
+        { method: 'DELETE', headers: this.authHeaders },
+      );
+      return delSingle.ok;
+    } catch {
+      return false;
+    }
+  }
+
+  async artifactExists(slug: string, relativePath: string = 'index.html'): Promise<boolean> {
+    const key = validateArtifactPath(slug, relativePath);
+    try {
+      const resp = await this.fetchImpl(
+        `${this.kvBaseUrl}/values/${encodeURIComponent(key)}`,
+        { method: 'GET', headers: this.authHeaders },
+      );
+      return resp.ok;
+    } catch {
+      return false;
+    }
+  }
+
+  async getPublishedHtml(slug: string): Promise<string | null> {
+    const key = validateArtifactPath(slug, 'index.html');
+    try {
+      const resp = await this.fetchImpl(
+        `${this.kvBaseUrl}/values/${encodeURIComponent(key)}`,
+        { method: 'GET', headers: this.authHeaders },
+      );
+      if (!resp.ok) return null;
+      return await resp.text();
+    } catch {
+      return null;
+    }
+  }
+}
+
+export function resolveCloudArtifactStore(depsStore?: R2StorageOperations): R2StorageOperations {
+  if (depsStore) return depsStore;
+  const isProd = process.env.NODE_ENV === 'production';
+
+  const hasR2 = Boolean(
+    (process.env.CLOUDFLARE_ACCOUNT_ID || process.env.CLOUDFLARE_R2_ACCOUNT_ID) &&
+      (process.env.R2_ACCESS_KEY_ID || process.env.CLOUDFLARE_R2_ACCESS_KEY_ID) &&
+      (process.env.R2_SECRET_ACCESS_KEY || process.env.CLOUDFLARE_R2_SECRET_ACCESS_KEY),
+  );
+  if (hasR2) {
+    return new CloudflareR2ArtifactStore();
+  }
+
+  const hasKv = Boolean(
+    (process.env.CLOUDFLARE_ACCOUNT_ID || process.env.CLOUDFLARE_R2_ACCOUNT_ID) &&
+      process.env.CLOUDFLARE_KV_NAMESPACE_ID &&
+      process.env.CLOUDFLARE_API_TOKEN,
+  );
+  if (hasKv) {
+    return new CloudflareKvArtifactStore();
+  }
+
+  if (!isProd) {
+    return new InMemoryR2ArtifactStore();
+  }
+
+  throw new Error(
+    'Failed to initialize production artifact store: configure either Cloudflare R2 (CLOUDFLARE_R2_ACCESS_KEY_ID + CLOUDFLARE_R2_SECRET_ACCESS_KEY) or Cloudflare Workers KV (CLOUDFLARE_KV_NAMESPACE_ID + CLOUDFLARE_API_TOKEN).',
+  );
+}

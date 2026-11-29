@@ -284,3 +284,223 @@ test('4. Deployment Deletion: Only owner can delete; deletes both Firestore meta
     await srv.close();
   }
 });
+
+test('Cloudflare Workers KV artifact store & edge worker serve subdomain static sites without R2', async () => {
+  const { CloudflareKvArtifactStore, resolveCloudArtifactStore } = await import(
+    '../utils/r2ArtifactStore'
+  );
+  const { handlePublishedSite } = await import('../../cloudflare/src/index');
+
+  const kvBacking = new Map<string, string>();
+  const mockFetch: typeof fetch = async (input, init) => {
+    const urlStr = typeof input === 'string' ? input : input.toString();
+    const method = (init?.method || 'GET').toUpperCase();
+
+    if (urlStr.includes('/keys?prefix=')) {
+      const urlObj = new URL(urlStr);
+      const prefix = urlObj.searchParams.get('prefix') || '';
+      const matched = Array.from(kvBacking.keys())
+        .filter((k) => k.startsWith(prefix))
+        .map((name) => ({ name }));
+      return new Response(JSON.stringify({ success: true, result: matched }), { status: 200 });
+    }
+    if (urlStr.endsWith('/bulk/delete') && method === 'POST') {
+      const names = JSON.parse(String(init?.body || '[]')) as string[];
+      for (const n of names) kvBacking.delete(n);
+      return new Response(JSON.stringify({ success: true }), { status: 200 });
+    }
+    const valIdx = urlStr.indexOf('/values/');
+    if (valIdx !== -1) {
+      const key = decodeURIComponent(urlStr.slice(valIdx + '/values/'.length));
+      if (method === 'PUT') {
+        const bodyText = Buffer.isBuffer(init?.body)
+          ? init.body.toString('utf8')
+          : String(init?.body || '');
+        kvBacking.set(key, bodyText);
+        return new Response(JSON.stringify({ success: true }), { status: 200 });
+      }
+      if (method === 'GET') {
+        if (!kvBacking.has(key)) return new Response('Not found', { status: 404 });
+        return new Response(kvBacking.get(key)!, { status: 200 });
+      }
+      if (method === 'DELETE') {
+        kvBacking.delete(key);
+        return new Response(JSON.stringify({ success: true }), { status: 200 });
+      }
+    }
+    return new Response('Unhandled mock KV request', { status: 400 });
+  };
+
+  const kvStore = new CloudflareKvArtifactStore({
+    accountId: 'acc_test',
+    namespaceId: 'ns_test',
+    apiToken: 'cf_tok_test',
+    fetchImpl: mockFetch,
+  });
+
+  await kvStore.uploadPublishedSite('kv-demo', '<!doctype html><html><body>KV Works</body></html>');
+  assert.equal(await kvStore.artifactExists('kv-demo'), true);
+  assert.ok((await kvStore.getPublishedHtml('kv-demo'))?.includes('KV Works'));
+
+  // Edge Worker serves published static site from PUBLISHED_KV without R2 binding
+  const workerEnv = {
+    APEX_DOMAIN: 'mist.me',
+    PUBLISHED_KV: {
+      get: async (key: string) => kvBacking.get(key) ?? null,
+    },
+  };
+  const req = new Request('https://kv-demo.mist.me/');
+  const resp = await handlePublishedSite('kv-demo', req, new URL(req.url), workerEnv);
+  assert.equal(resp.status, 200);
+  assert.equal(resp.headers.get('X-Frame-Options'), 'DENY');
+  assert.ok((await resp.text()).includes('KV Works'));
+
+  // Delete cleans up KV keys
+  assert.equal(await kvStore.deletePublishedSite('kv-demo'), true);
+  assert.equal(await kvStore.artifactExists('kv-demo'), false);
+
+  // resolveCloudArtifactStore selects KV automatically when R2 keys are unset
+  const prevAcc = process.env.CLOUDFLARE_R2_ACCOUNT_ID;
+  const prevKvId = process.env.CLOUDFLARE_KV_NAMESPACE_ID;
+  const prevApiTok = process.env.CLOUDFLARE_API_TOKEN;
+  const prevR2Id = process.env.CLOUDFLARE_R2_ACCESS_KEY_ID;
+  const prevR2Sec = process.env.CLOUDFLARE_R2_SECRET_ACCESS_KEY;
+  try {
+    delete process.env.CLOUDFLARE_R2_ACCESS_KEY_ID;
+    delete process.env.CLOUDFLARE_R2_SECRET_ACCESS_KEY;
+    process.env.CLOUDFLARE_R2_ACCOUNT_ID = 'acc_test';
+    process.env.CLOUDFLARE_KV_NAMESPACE_ID = 'ns_test';
+    process.env.CLOUDFLARE_API_TOKEN = 'cf_tok_test';
+    const resolved = resolveCloudArtifactStore();
+    assert.ok(resolved instanceof CloudflareKvArtifactStore);
+  } finally {
+    if (prevAcc === undefined) delete process.env.CLOUDFLARE_R2_ACCOUNT_ID;
+    else process.env.CLOUDFLARE_R2_ACCOUNT_ID = prevAcc;
+    if (prevKvId === undefined) delete process.env.CLOUDFLARE_KV_NAMESPACE_ID;
+    else process.env.CLOUDFLARE_KV_NAMESPACE_ID = prevKvId;
+    if (prevApiTok === undefined) delete process.env.CLOUDFLARE_API_TOKEN;
+    else process.env.CLOUDFLARE_API_TOKEN = prevApiTok;
+    if (prevR2Id === undefined) delete process.env.CLOUDFLARE_R2_ACCESS_KEY_ID;
+    else process.env.CLOUDFLARE_R2_ACCESS_KEY_ID = prevR2Id;
+    if (prevR2Sec === undefined) delete process.env.CLOUDFLARE_R2_SECRET_ACCESS_KEY;
+    else process.env.CLOUDFLARE_R2_SECRET_ACCESS_KEY = prevR2Sec;
+  }
+});
+
+test('Turnstile canonical siteverify protects POST /api/deployments (rejects missing/bad host/action, allows verified)', async () => {
+  const usedTokens = new Set<string>();
+  const adminStore = new InMemoryAdminStore();
+  const r2Store = new InMemoryR2ArtifactStore();
+  const app = createMistApp({
+    adminStore,
+    r2Store,
+    skipDnsLookup: true,
+    publishBaseUrl: 'https://sites.mist.me',
+    turnstileSecret: '0x_test_secret_123456',
+    turnstileHostnames: 'mist.me,localhost',
+    verifyAuthHeader: async () => ({
+      userId: 'user_alice',
+      uid: 'user_alice',
+      email: 'alice@example.com',
+      emailVerified: true,
+      idToken: 'tok_a',
+    }),
+    turnstileFetchImpl: async (_url, init) => {
+      const raw = String(init?.body || '');
+      const params = new URLSearchParams(raw);
+      const token = params.get('response') || '';
+      if (token === 'valid-tok' && !usedTokens.has(token)) {
+        usedTokens.add(token);
+        return new Response(
+          JSON.stringify({ success: true, hostname: 'mist.me', action: 'publish' }),
+          { status: 200 },
+        );
+      }
+      if (token === 'wrong-host-tok') {
+        return new Response(
+          JSON.stringify({ success: true, hostname: 'evil.example', action: 'publish' }),
+          { status: 200 },
+        );
+      }
+      if (token === 'wrong-action-tok') {
+        return new Response(
+          JSON.stringify({ success: true, hostname: 'mist.me', action: 'other' }),
+          { status: 200 },
+        );
+      }
+      return new Response(JSON.stringify({ success: false }), { status: 200 });
+    },
+  });
+
+  const server = http.createServer(app);
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+  const addr = server.address();
+  assert.ok(addr && typeof addr !== 'string');
+  const baseUrl = `http://127.0.0.1:${addr.port}`;
+
+  const payload = {
+    slug: 'turnstile-site',
+    projectId: 'proj_t',
+    title: 'Turnstile Site',
+    files: [
+      { path: 'index.html', content: '<!doctype html><html><body><div id="root"></div></body></html>' },
+      { path: 'src/App.tsx', content: 'export default function App() { return <h1>Protected</h1>; }' },
+    ],
+  };
+
+  try {
+    const missing = await fetch(`${baseUrl}/api/deployments`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer tok_a' },
+      body: JSON.stringify(payload),
+    });
+    assert.equal(missing.status, 403);
+
+    const wrongHost = await fetch(`${baseUrl}/api/deployments`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: 'Bearer tok_a',
+        'cf-turnstile-response': 'wrong-host-tok',
+      },
+      body: JSON.stringify(payload),
+    });
+    assert.equal(wrongHost.status, 403);
+
+    const wrongAction = await fetch(`${baseUrl}/api/deployments`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: 'Bearer tok_a',
+        'cf-turnstile-response': 'wrong-action-tok',
+      },
+      body: JSON.stringify(payload),
+    });
+    assert.equal(wrongAction.status, 403);
+
+    const valid = await fetch(`${baseUrl}/api/deployments`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: 'Bearer tok_a',
+        'cf-turnstile-response': 'valid-tok',
+      },
+      body: JSON.stringify(payload),
+    });
+    assert.equal(valid.status, 200);
+
+    // Replayed token must be rejected
+    const replay = await fetch(`${baseUrl}/api/deployments`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: 'Bearer tok_a',
+        'cf-turnstile-response': 'valid-tok',
+      },
+      body: JSON.stringify(payload),
+    });
+    assert.equal(replay.status, 403);
+  } finally {
+    await new Promise<void>((resolve, reject) => server.close((err) => (err ? reject(err) : resolve())));
+  }
+});

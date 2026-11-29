@@ -41,6 +41,7 @@ import {
   createOptionalAuthMiddleware,
   createPreviewAiSession,
   createRateLimiter,
+  createTurnstileMiddleware,
   enforceHostOnlyCookies,
   enforceSameOriginOnMutations,
   getEffectiveHost,
@@ -100,8 +101,8 @@ import {
   type AdminDatabaseOperations,
 } from '../server/firestoreAdmin';
 import {
-  CloudflareR2ArtifactStore,
   InMemoryR2ArtifactStore,
+  resolveCloudArtifactStore,
   type R2StorageOperations,
 } from './r2ArtifactStore';
 
@@ -1151,6 +1152,10 @@ export interface MistAppDeps {
   r2Store?: R2StorageOperations;
   edgeOriginSecret?: string;
   publishBaseUrl?: string;
+  turnstileSecret?: string;
+  turnstileSiteKey?: string;
+  turnstileHostnames?: string;
+  turnstileFetchImpl?: typeof fetch;
   verifyAuthHeader?: (authHeader?: string) => Promise<VerifiedClerkUser>;
   aiFetchImpl?: typeof fetch;
   searchFetchImpl?: typeof fetch;
@@ -1194,19 +1199,11 @@ function resolveAdminStore(depsStore?: AdminDatabaseOperations): AdminDatabaseOp
 function resolveR2Store(depsStore?: R2StorageOperations): R2StorageOperations {
   if (depsStore) return depsStore;
   const isProd = process.env.NODE_ENV === 'production';
-  const hasKey = Boolean(process.env.R2_SECRET_ACCESS_KEY);
-  if (!isProd && !hasKey) {
-    return new InMemoryR2ArtifactStore();
-  }
   try {
-    return new CloudflareR2ArtifactStore();
+    return resolveCloudArtifactStore();
   } catch (err) {
     if (isProd) {
-      throw new Error(
-        `Failed to initialize production CloudflareR2ArtifactStore: ${
-          err instanceof Error ? err.message : String(err)
-        }. In-memory fallback is disabled in production to prevent data loss upon server restart.`
-      );
+      throw err;
     }
     return new InMemoryR2ArtifactStore();
   }
@@ -1667,6 +1664,22 @@ Return JSON: { "content": "..." }`;
     },
   );
 
+  const requireTurnstilePublish = createTurnstileMiddleware({
+    secret: deps.turnstileSecret,
+    hostnames: deps.turnstileHostnames,
+    expectedAction: 'publish',
+    fetchImpl: deps.turnstileFetchImpl,
+  });
+
+  app.get('/api/security/turnstile', (_req, res) => {
+    const secret = (deps.turnstileSecret ?? process.env.TURNSTILE_SECRET ?? '').trim();
+    const siteKey = (deps.turnstileSiteKey ?? process.env.VITE_TURNSTILE_SITE_KEY ?? '').trim();
+    res.json({
+      enabled: Boolean(secret && siteKey),
+      siteKey: secret ? siteKey : '',
+    });
+  });
+
   app.get('/api/ai/status', (_req, res) => {
     res.json({
       byokOnly: true,
@@ -2078,6 +2091,7 @@ Return JSON: { "content": "..." }`;
     requireVerifiedAuth,
     renderRateLimiter,
     createBodySizeLimitMiddleware(BODY_LIMITS.AI_CONFIG, 'Render deploy request'),
+    requireTurnstilePublish,
     async (req: AuthenticatedRequest, res) => {
       try {
         const user = req.authUser!;
@@ -3589,6 +3603,7 @@ Return JSON: { "content": "..." }`;
     requireVerifiedAuth,
     deployRateLimiter,
     createBodySizeLimitMiddleware(BODY_LIMITS.DEPLOYMENT, 'Deploy request'),
+    requireTurnstilePublish,
     async (req: AuthenticatedRequest, res) => {
       try {
         const authUser = req.authUser!;

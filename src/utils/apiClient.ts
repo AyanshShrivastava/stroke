@@ -182,6 +182,7 @@ export const mistApi = {
       buildCommand?: string;
       publishPath?: string;
       autoDeploy?: 'commit' | 'checksPass' | 'off';
+      turnstileToken?: string;
     },
     token?: string | null,
   ): Promise<{
@@ -311,6 +312,7 @@ export const mistApi = {
       title: string;
       files: ProjectFile[];
       enableAppAi?: boolean;
+      turnstileToken?: string;
     },
     token?: string | null,
   ): Promise<StoredDeployment & { url: string }> {

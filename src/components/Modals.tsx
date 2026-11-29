@@ -51,6 +51,7 @@ import {
 } from '../data/models';
 import ModelSelectorDropdown from './ModelSelectorDropdown';
 import MistLogo from './MistLogo';
+import TurnstileChallenge from './TurnstileChallenge';
 
 interface ProvidersModalProps {
   isOpen: boolean;
@@ -701,6 +702,7 @@ export function DeployModal({
   const [renderDeployError, setRenderDeployError] = useState<string | null>(null);
   const [currentDeploy, setCurrentDeploy] = useState<RenderDeploymentState | null>(null);
   const [copiedUrl, setCopiedUrl] = useState(false);
+  const [turnstileToken, setTurnstileToken] = useState<string | null>(null);
 
   const cleanSlug = sanitizeSlug(slug);
 
@@ -860,6 +862,7 @@ export function DeployModal({
         serviceName: cleanName,
         buildCommand: buildCommand.trim() || undefined,
         publishPath: publishPath.trim() || undefined,
+        turnstileToken: turnstileToken || undefined,
       });
 
       const sUrl = res.service.url || `https://${res.service.name}.onrender.com`;
@@ -1201,6 +1204,8 @@ export function DeployModal({
                             </div>
                           )}
                         </div>
+
+                        <TurnstileChallenge action="publish" onTokenChange={setTurnstileToken} />
 
                         {renderDeployError && (
                           <div className="rounded-lg bg-red-50 p-2.5 text-[11px] text-red-700 dark:bg-red-950/60 dark:text-red-300">

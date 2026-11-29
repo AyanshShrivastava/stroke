@@ -24,6 +24,12 @@ export interface Env {
       httpEtag?: string;
     } | null>;
   };
+  PUBLISHED_KV?: {
+    get: (
+      key: string,
+      options?: { type?: 'text' | 'stream' | 'arrayBuffer' },
+    ) => Promise<string | ArrayBuffer | ReadableStream | null>;
+  };
   APEX_DOMAIN?: string;
   PUBLISH_DOMAIN?: string;
   HEROKU_API_ORIGIN?: string;
@@ -360,31 +366,50 @@ export async function handlePublishedSite(
     return new Response('Method Not Allowed', { status: 405 });
   }
 
-  if (!env.PUBLISHED_BUCKET) {
-    return new Response('Configuration Error: R2 PUBLISHED_BUCKET binding is missing.', { status: 500 });
+  if (!env.PUBLISHED_BUCKET && !env.PUBLISHED_KV) {
+    return new Response('Configuration Error: Neither R2 PUBLISHED_BUCKET nor KV PUBLISHED_KV binding is configured.', {
+      status: 500,
+    });
   }
 
-  // 4. Resolve R2 key
+  // 4. Resolve storage key (R2 preferred when bound, otherwise free Workers KV)
   const cleanPath = url.pathname.replace(/^\/+/, '');
   const isDirectFile = cleanPath.length > 0 && cleanPath !== 'index.html';
 
-  let r2Key = isDirectFile ? `sites/${subdomain}/${cleanPath}` : `sites/${subdomain}/index.html`;
+  let storageKey = isDirectFile ? `sites/${subdomain}/${cleanPath}` : `sites/${subdomain}/index.html`;
+  let responseBody: BodyInit | null = null;
+  let contentTypeOverride: string | undefined;
+  let etagValue: string | undefined;
 
-  let object = await env.PUBLISHED_BUCKET.get(r2Key);
-
-  // 5. SPA Fallback: If direct file not found, fall back to sites/<slug>/index.html
-  if (!object && isDirectFile) {
-    r2Key = `sites/${subdomain}/index.html`;
-    object = await env.PUBLISHED_BUCKET.get(r2Key);
+  if (env.PUBLISHED_BUCKET) {
+    let object = await env.PUBLISHED_BUCKET.get(storageKey);
+    if (!object && isDirectFile) {
+      storageKey = `sites/${subdomain}/index.html`;
+      object = await env.PUBLISHED_BUCKET.get(storageKey);
+    }
+    if (object) {
+      responseBody = object.body;
+      contentTypeOverride = object.httpMetadata?.contentType;
+      etagValue = object.httpEtag;
+    }
+  } else if (env.PUBLISHED_KV) {
+    let kvValue = await env.PUBLISHED_KV.get(storageKey, { type: 'text' });
+    if (kvValue === null && isDirectFile) {
+      storageKey = `sites/${subdomain}/index.html`;
+      kvValue = await env.PUBLISHED_KV.get(storageKey, { type: 'text' });
+    }
+    if (kvValue !== null) {
+      responseBody = kvValue as BodyInit;
+    }
   }
 
-  // 6. If not found in R2, return branded 404
-  if (!object) {
+  // 5. If not found in R2 or KV, return branded 404
+  if (responseBody === null) {
     return render404Page(subdomain, apexDomain);
   }
 
-  // 7. Return artifact with appropriate caching and security headers
-  const contentType = object.httpMetadata?.contentType || getContentType(r2Key);
+  // 6. Return artifact with appropriate caching and security headers
+  const contentType = contentTypeOverride || getContentType(storageKey);
 
   const headers = new Headers();
   headers.set('Content-Type', contentType);
@@ -398,11 +423,11 @@ export async function handlePublishedSite(
     "sandbox allow-scripts allow-forms allow-popups; default-src 'unsafe-inline' 'unsafe-eval' data: blob: https:; img-src * data: blob: https:; media-src * data: blob: https:; style-src * 'unsafe-inline'; font-src * data: https:; connect-src *; object-src 'none'; base-uri 'none'; frame-ancestors 'none';",
   );
   headers.delete('Set-Cookie');
-  if (object.httpEtag) {
-    headers.set('ETag', object.httpEtag);
+  if (etagValue) {
+    headers.set('ETag', etagValue);
   }
 
-  return new Response(request.method === 'HEAD' ? null : object.body, {
+  return new Response(request.method === 'HEAD' ? null : responseBody, {
     status: 200,
     headers,
   });

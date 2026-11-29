@@ -1935,3 +1935,124 @@ export function sendPublishedSiteHtml(res: ExpressResponse, htmlBundle: string):
   res.send(htmlBundle);
 }
 
+// --- 7. Canonical Cloudflare Turnstile Siteverify Verification ---
+
+export interface TurnstileVerifyParams {
+  token: unknown;
+  secret: string;
+  expectedHostnames: Set<string>;
+  expectedAction?: string;
+  remoteIp?: string;
+  fetchImpl?: typeof fetch;
+}
+
+export interface TurnstileVerifyResult {
+  ok: boolean;
+  hostname?: string;
+  action?: string;
+}
+
+export function parseTurnstileHostnames(raw?: string): Set<string> {
+  return new Set(
+    (raw || '')
+      .split(',')
+      .map((h) => h.trim().toLowerCase())
+      .filter(Boolean),
+  );
+}
+
+export async function verifyTurnstileToken(
+  params: TurnstileVerifyParams,
+): Promise<TurnstileVerifyResult> {
+  const { token, secret, expectedHostnames, expectedAction, remoteIp, fetchImpl = fetch } = params;
+  if (
+    !secret ||
+    typeof token !== 'string' ||
+    token.length === 0 ||
+    token.length > 2048 ||
+    expectedHostnames.size === 0
+  ) {
+    return { ok: false };
+  }
+
+  const body = new URLSearchParams({
+    secret,
+    response: token,
+  });
+  if (remoteIp && remoteIp.trim()) {
+    body.set('remoteip', remoteIp.trim());
+  }
+
+  let data: { success?: boolean; hostname?: string; action?: string };
+  try {
+    const resp = await fetchImpl('https://challenges.cloudflare.com/turnstile/v0/siteverify', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      signal: AbortSignal.timeout(10_000),
+      body,
+    });
+    if (!resp.ok) {
+      return { ok: false };
+    }
+    data = (await resp.json()) as { success?: boolean; hostname?: string; action?: string };
+  } catch {
+    return { ok: false };
+  }
+
+  const returnedHost = typeof data.hostname === 'string' ? data.hostname.trim().toLowerCase() : '';
+  if (!data.success || !returnedHost || !expectedHostnames.has(returnedHost)) {
+    return { ok: false };
+  }
+  if (expectedAction && data.action !== expectedAction) {
+    return { ok: false };
+  }
+  return { ok: true, hostname: returnedHost, action: data.action };
+}
+
+export function createTurnstileMiddleware(options?: {
+  secret?: string;
+  hostnames?: string;
+  expectedAction?: string;
+  fetchImpl?: typeof fetch;
+}) {
+  return async (req: ExpressRequest, res: ExpressResponse, next: NextFunction) => {
+    const secret = (options?.secret ?? process.env.TURNSTILE_SECRET ?? '').trim();
+    if (!secret) {
+      return next();
+    }
+
+    const expectedHostnames = parseTurnstileHostnames(
+      options?.hostnames ?? process.env.TURNSTILE_HOSTNAMES,
+    );
+    const headerToken = req.headers['cf-turnstile-response'];
+    const rawToken =
+      typeof headerToken === 'string'
+        ? headerToken
+        : Array.isArray(headerToken)
+          ? headerToken[0]
+          : req.body && typeof (req.body as { turnstileToken?: unknown }).turnstileToken === 'string'
+            ? (req.body as { turnstileToken: string }).turnstileToken
+            : '';
+
+    const remoteIp = req.ip || req.socket?.remoteAddress || '';
+    const verified = await verifyTurnstileToken({
+      token: rawToken,
+      secret,
+      expectedHostnames,
+      expectedAction: options?.expectedAction,
+      remoteIp,
+      fetchImpl: options?.fetchImpl,
+    });
+
+    if (!verified.ok) {
+      res.status(403).json({
+        error: 'Bot verification failed. Complete the security check and retry.',
+        code: 'TURNSTILE_VERIFICATION_FAILED',
+      });
+      return;
+    }
+
+    next();
+  };
+}
+

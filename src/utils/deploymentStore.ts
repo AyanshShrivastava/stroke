@@ -1,8 +1,8 @@
 import { SecurityValidationError } from './serverSecurity';
 import { FirestoreAdminStore, type AdminDatabaseOperations } from '../server/firestoreAdmin';
 import {
-  CloudflareR2ArtifactStore,
   InMemoryR2ArtifactStore,
+  resolveCloudArtifactStore,
   type R2StorageOperations,
 } from './r2ArtifactStore';
 
@@ -91,8 +91,8 @@ export function createFirestoreDeploymentStore(options?: {
     }
     if (!r2) {
       r2 = resolveProductionStore<R2StorageOperations>(
-        'CloudflareR2ArtifactStore',
-        () => new CloudflareR2ArtifactStore(),
+        'CloudflareArtifactStore',
+        () => resolveCloudArtifactStore(),
         new InMemoryR2ArtifactStore(),
       )!;
     }

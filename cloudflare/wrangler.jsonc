@@ -13,13 +13,21 @@
     "not_found_handling": "single-page-application"
   },
 
-  // Cloudflare R2 bucket binding for published website artifacts
-  "r2_buckets": [
+  // Workers KV namespace for free subdomain static site publishing (no credit card required)
+  "kv_namespaces": [
     {
-      "binding": "PUBLISHED_BUCKET",
-      "bucket_name": "mist-published-sites"
+      "binding": "PUBLISHED_KV",
+      "id": "03d29ea4cc994ab7a136d6c7186f59db"
     }
   ],
+
+  // Optional Cloudflare R2 bucket binding (uncomment once R2 is enabled on your account)
+  // "r2_buckets": [
+  //   {
+  //     "binding": "PUBLISHED_BUCKET",
+  //     "bucket_name": "mist-published-sites"
+  //   }
+  // ],
 
   // Workers Routes: handles apex mist.me and all wildcard subdomains (*.mist-sites.com)
   "routes": [
