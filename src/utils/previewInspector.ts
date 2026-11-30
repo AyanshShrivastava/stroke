@@ -13,7 +13,9 @@ export interface PreviewDomMetrics {
   hasSizedCanvas: boolean;
   brokenImages: number;
   horizontalOverflowPx: number;
+  mobileOverflowPx?: number;
   interactiveCount: number;
+  clickedButtonLabel?: string | null;
   errorBannerText: string;
 }
 
@@ -22,6 +24,7 @@ export interface PreviewInspectionResult {
   screenshotDataUrl: string | null;
   runtimeErrors: string[];
   consoleErrors: string[];
+  interactionErrors?: string[];
   domMetrics: PreviewDomMetrics | null;
   inspectionMs: number;
   reason?: string;
@@ -34,7 +37,9 @@ const DEFAULT_METRICS: PreviewDomMetrics = {
   hasSizedCanvas: false,
   brokenImages: 0,
   horizontalOverflowPx: 0,
+  mobileOverflowPx: 0,
   interactiveCount: 0,
+  clickedButtonLabel: null,
   errorBannerText: '',
 };
 
@@ -503,11 +508,74 @@ export async function inspectRenderedPreviewInBrowser(
         ? `data:image/jpeg;base64,${shotRes.data}`
         : null;
 
+    // Probe responsive mobile layout (390x844) without polluting desktop screenshot
+    try {
+      await cdp.send('Emulation.setDeviceMetricsOverride', {
+        width: 390,
+        height: 844,
+        deviceScaleFactor: 1,
+        mobile: true,
+      });
+      await new Promise((r) => setTimeout(r, 80));
+      const mobEval = await cdp.send('Runtime.evaluate', {
+        returnByValue: true,
+        expression: `Math.max(0, Math.round(document.documentElement.scrollWidth - window.innerWidth))`,
+      });
+      if (typeof mobEval?.result?.value === 'number') {
+        metrics.mobileOverflowPx = mobEval.result.value;
+      }
+      await cdp.send('Emulation.setDeviceMetricsOverride', {
+        width: 1280,
+        height: 800,
+        deviceScaleFactor: 1,
+        mobile: false,
+      });
+    } catch {
+      // Non-fatal responsive probe failure
+    }
+
+    // Probe primary interactive control click to catch click-triggered runtime crashes
+    const beforeClickRuntimeCount = runtimeErrors.length;
+    const beforeClickConsoleCount = consoleErrors.length;
+    const interactionErrors: string[] = [];
+    try {
+      const clickEval = await cdp.send('Runtime.evaluate', {
+        returnByValue: true,
+        expression: `(() => {
+          const root = document.getElementById('root') || document.body;
+          if (!root) return null;
+          const btns = Array.from(root.querySelectorAll('button:not([disabled])'));
+          const visible = btns.find((b) => {
+            const r = b.getBoundingClientRect();
+            const cs = window.getComputedStyle(b);
+            return r.width >= 16 && r.height >= 16 && cs.visibility !== 'hidden' && cs.display !== 'none';
+          });
+          if (!visible) return null;
+          const label = (visible.textContent || visible.getAttribute('aria-label') || 'button').trim().slice(0, 48);
+          visible.click();
+          return label;
+        })()`,
+      });
+      if (typeof clickEval?.result?.value === 'string') {
+        metrics.clickedButtonLabel = clickEval.result.value;
+        await new Promise((r) => setTimeout(r, 180));
+        if (runtimeErrors.length > beforeClickRuntimeCount) {
+          interactionErrors.push(...runtimeErrors.slice(beforeClickRuntimeCount));
+        }
+        if (consoleErrors.length > beforeClickConsoleCount) {
+          interactionErrors.push(...consoleErrors.slice(beforeClickConsoleCount));
+        }
+      }
+    } catch {
+      // Non-fatal click probe failure
+    }
+
     return {
       available: true,
       screenshotDataUrl,
       runtimeErrors,
       consoleErrors,
+      interactionErrors,
       domMetrics: metrics,
       inspectionMs: Date.now() - startedAt,
     };

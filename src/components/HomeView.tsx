@@ -30,6 +30,7 @@ import {
   X,
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
+import { StudioPipelineSteps } from './StudioPipelineStatus';
 import type { MistUser as User } from '../types/mist';
 import type {
   AiProviderConfig,
@@ -701,6 +702,12 @@ export default function HomeView({
                       )}
                     </div>
                   )}
+
+                  <StudioPipelineSteps
+                    stage={streamProgress.studioStage}
+                    phase={streamProgress.phase}
+                    previewImage={streamProgress.studioPreviewImage}
+                  />
                 </motion.div>
               )}
             </AnimatePresence>

@@ -2,6 +2,7 @@ import React, { useEffect, useRef } from 'react';
 import { motion } from 'motion/react';
 import type { AiStreamProgress, MistProject } from '../../types/mist';
 import SearchSourcesCard from '../SearchSourcesCard';
+import { StudioReportBadge } from '../StudioPipelineStatus';
 import WorkspaceStreamCard from './WorkspaceStreamCard';
 
 interface WorkspaceChatHistoryProps {
@@ -47,6 +48,9 @@ export default function WorkspaceChatHistory({
           <p className="whitespace-pre-wrap break-words">{msg.content}</p>
           {msg.role === 'assistant' && msg.searchOutcome && (
             <SearchSourcesCard outcome={msg.searchOutcome} compact />
+          )}
+          {msg.role === 'assistant' && msg.studioReport && (
+            <StudioReportBadge report={msg.studioReport} />
           )}
           {msg.changedFiles && msg.changedFiles.length > 0 && (
             <div className="mt-2 flex flex-wrap items-center gap-1 font-mono text-[10px]">

@@ -15,6 +15,7 @@ import type {
   ProjectFile,
   SelectedVisualElement,
   StudioSettings,
+  StudioVerificationReport,
   WebSearchConfig,
   WebSearchOutcome,
   WebSearchSource,
@@ -177,6 +178,7 @@ interface SseStreamPayload {
     | 'file_start'
     | 'file_done'
     | 'progress'
+    | 'studio_preview'
     | 'complete'
     | 'error';
   phase?: string;
@@ -186,6 +188,7 @@ interface SseStreamPayload {
   chars?: number;
   queries?: string[];
   sources?: WebSearchSource[];
+  screenshotDataUrl?: string;
   result?: Record<string, unknown>;
   error?: string;
   incident?: ModelHealthIncident;
@@ -664,6 +667,7 @@ export default function App() {
           description?: string;
           summary?: string;
           searchOutcome?: WebSearchOutcome;
+          studioReport?: StudioVerificationReport;
           files?: Array<{ path: string; language?: ProjectFile['language']; content: string }>;
         } | null = null;
 
@@ -685,7 +689,7 @@ export default function App() {
                   return {
                     ...base,
                     phase: ev.phase || base.phase,
-                    activeFile: ev.activeFile ?? base.activeFile,
+                    activeFile: ev.type === 'phase' ? undefined : (ev.activeFile ?? base.activeFile),
                     completedFiles: ev.completedFiles ?? base.completedFiles,
                     charsReceived: ev.chars ?? base.charsReceived,
                   };
@@ -693,6 +697,9 @@ export default function App() {
               },
             });
           } catch (directErr) {
+            if (abortController.signal.aborted || (directErr instanceof Error && directErr.name === 'AbortError')) {
+              throw directErr;
+            }
             console.warn('[Direct Client AI] Direct connection failed, falling back to server stream:', directErr);
           }
         }
@@ -798,6 +805,12 @@ export default function App() {
                   charsReceived: ev.chars ?? base.charsReceived,
                 };
               }
+              if (ev.type === 'studio_preview' && ev.screenshotDataUrl) {
+                return {
+                  ...base,
+                  studioPreviewImage: ev.screenshotDataUrl,
+                };
+              }
               return base;
             });
           })) as {
@@ -805,6 +818,7 @@ export default function App() {
             description?: string;
             summary?: string;
             searchOutcome?: WebSearchOutcome;
+            studioReport?: StudioVerificationReport;
             files?: Array<{ path: string; language?: ProjectFile['language']; content: string }>;
           };
         }
@@ -919,8 +933,12 @@ export default function App() {
                 files?: ProjectFile[];
                 summary?: string;
                 studioPolished?: boolean;
+                studioReport?: StudioVerificationReport;
                 verification?: { buildOk?: boolean };
               };
+              if (polished.studioReport) {
+                data.studioReport = polished.studioReport;
+              }
               if (
                 polished.studioPolished &&
                 Array.isArray(polished.files) &&
@@ -941,7 +959,9 @@ export default function App() {
         setModelIncident(null);
         const now = new Date().toISOString();
         const verificationNote = verifiedBuild
-          ? '\n\n✓ Build verified & visually inspected cleanly.'
+          ? data.studioReport?.polished
+            ? '\n\n✓ Build verified, inspected in headless Chrome & polished cleanly.'
+            : '\n\n✓ Build verified & inspected cleanly.'
           : `\n\n⚠️ Build verification reported an error:\n${lastBundleError}`;
         const newProject: MistProject = {
           id: createSafeId('proj'),
@@ -970,6 +990,7 @@ export default function App() {
               timestamp: now,
               changedFiles: finalFiles.map((f) => f.path),
               searchOutcome: data.searchOutcome,
+              studioReport: data.studioReport,
             },
           ],
         };
@@ -1413,11 +1434,18 @@ export default function App() {
               charsReceived: ev.chars ?? base.charsReceived,
             };
           }
+          if (ev.type === 'studio_preview' && ev.screenshotDataUrl) {
+            return {
+              ...base,
+              studioPreviewImage: ev.screenshotDataUrl,
+            };
+          }
           return base;
         });
       })) as {
         summary?: string;
         searchOutcome?: WebSearchOutcome;
+        studioReport?: StudioVerificationReport;
         verification?: { verified?: boolean; buildOk?: boolean; bundleError?: string };
         repairAttempts?: number;
         files?: Array<{ path: string; language?: ProjectFile['language']; content: string }>;
@@ -1457,6 +1485,7 @@ export default function App() {
             timestamp: now,
             changedFiles: changedPaths,
             searchOutcome: data.searchOutcome,
+            studioReport: data.studioReport,
           },
         ],
       }));

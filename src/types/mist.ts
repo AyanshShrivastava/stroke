@@ -39,6 +39,19 @@ export interface WebSearchOutcome {
   providerName?: string;
 }
 
+export interface StudioVerificationReport {
+  polished: boolean;
+  polishSummary?: string;
+  toolCallsUsed?: number;
+  iterations?: number;
+  chromeAvailable: boolean;
+  runtimeErrorCount: number;
+  consoleErrorCount: number;
+  mobileOverflowPx?: number;
+  inspectionMs?: number;
+  screenshotDataUrl?: string | null;
+}
+
 export interface ChatMessage {
   id: string;
   role: 'user' | 'assistant';
@@ -46,6 +59,7 @@ export interface ChatMessage {
   timestamp: string;
   changedFiles?: string[];
   searchOutcome?: WebSearchOutcome;
+  studioReport?: StudioVerificationReport;
 }
 
 export interface MistProject {
@@ -96,12 +110,16 @@ export interface AiProviderConfig {
   sessionOnlyKey?: boolean;
 }
 
+export type StudioPipelineStage = 'sketch' | 'compile' | 'inspect' | 'polish' | 'verified';
+
 export interface AiStreamProgress {
   phase: string;
   activeFile?: string;
   completedFiles: string[];
   charsReceived: number;
   startedAt: number;
+  studioStage?: StudioPipelineStage;
+  studioPreviewImage?: string | null;
   searchState?: 'idle' | 'searching' | 'done' | 'failed';
   searchQueries?: string[];
   searchSources?: WebSearchSource[];

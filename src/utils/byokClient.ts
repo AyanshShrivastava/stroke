@@ -169,6 +169,27 @@ async function handleFormatOrAffordabilityRetry(
   return initialResp;
 }
 
+function stripImagesFromMessages<
+  T extends { role: string; content: string | ByokMessagePart[] | null },
+>(input: T[]): T[] {
+  return input.map((msg) => {
+    if (msg.content === null || typeof msg.content === 'string') return msg;
+    const textOnly = msg.content
+      .filter((p): p is { type: 'text'; text: string } => p.type === 'text')
+      .map((p) => p.text)
+      .join('\n\n');
+    return { ...msg, content: textOnly };
+  });
+}
+
+function messagesContainImages(
+  input: Array<{ content: string | ByokMessagePart[] | null }>,
+): boolean {
+  return input.some(
+    (m) => Array.isArray(m.content) && m.content.some((p) => p.type === 'image_url'),
+  );
+}
+
 export async function callByokCompletionRaw(params: ByokCompletionOptions): Promise<string> {
   const {
     messages,
@@ -190,21 +211,7 @@ export async function callByokCompletionRaw(params: ByokCompletionOptions): Prom
     { skipDnsLookup },
   );
 
-  const stripImagesFromMessages = (
-    input: ByokCompletionOptions['messages'],
-  ): ByokCompletionOptions['messages'] =>
-    input.map((msg) => {
-      if (typeof msg.content === 'string') return msg;
-      const textOnly = msg.content
-        .filter((p): p is { type: 'text'; text: string } => p.type === 'text')
-        .map((p) => p.text)
-        .join('\n\n');
-      return { ...msg, content: textOnly };
-    });
-
-  const hasImageParts = messages.some(
-    (m) => Array.isArray(m.content) && m.content.some((p) => p.type === 'image_url'),
-  );
+  const hasImageParts = messagesContainImages(messages);
 
   const runRequest = async (
     limitTokens: number,
@@ -591,5 +598,227 @@ export async function probeProviderCapabilities(
   return {
     textGeneration: true,
     jsonOutput: jsonSupported,
+  };
+}
+
+export interface ByokToolDefinition {
+  type: 'function';
+  function: {
+    name: string;
+    description: string;
+    parameters: Record<string, unknown>;
+  };
+}
+
+export interface ByokToolCall {
+  id: string;
+  type: 'function';
+  function: {
+    name: string;
+    arguments: string;
+  };
+}
+
+export interface ByokToolLoopMessage {
+  role: 'system' | 'user' | 'assistant' | 'tool';
+  content: string | ByokMessagePart[] | null;
+  tool_calls?: ByokToolCall[];
+  tool_call_id?: string;
+  name?: string;
+}
+
+export interface ByokToolHandlerResult {
+  result: unknown;
+  injectImageDataUrl?: string | null;
+  injectText?: string;
+  stopLoop?: boolean;
+}
+
+export async function runByokToolLoop(params: {
+  config: AiProviderConfig;
+  messages: ByokToolLoopMessage[];
+  tools: ByokToolDefinition[];
+  executeTool: (name: string, args: Record<string, unknown>) => Promise<ByokToolHandlerResult>;
+  maxSteps?: number;
+  maxTokens?: number;
+  temperature?: number;
+  timeoutMs?: number;
+  signal?: AbortSignal;
+  fetchImpl?: typeof fetch;
+  skipDnsLookup?: boolean;
+}): Promise<{
+  toolsSupported: boolean;
+  toolCallsExecuted: number;
+  finalContent: string;
+}> {
+  const {
+    tools,
+    executeTool,
+    maxSteps = 6,
+    maxTokens = 8192,
+    temperature = 0.25,
+    timeoutMs = 90_000,
+    signal,
+    fetchImpl,
+    skipDnsLookup,
+  } = params;
+
+  if (signal?.aborted) {
+    throw new ProviderHttpError(499, 'Client disconnected before upstream tool loop started.');
+  }
+
+  const { config, providerLabel, endpoint, headers } = await resolveByokRequestParams(
+    params.config,
+    { skipDnsLookup },
+  );
+
+  const history: ByokToolLoopMessage[] = [...params.messages];
+  let toolCallsExecuted = 0;
+  let finalContent = '';
+  let stripImages = false;
+
+  for (let step = 0; step < maxSteps; step += 1) {
+    if (signal?.aborted) break;
+
+    const sendTurn = async (forceTextOnly: boolean) => {
+      const payloadMessages = forceTextOnly ? stripImagesFromMessages(history) : history;
+      return safeFetchExternal(endpoint, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          model: config.model,
+          messages: payloadMessages,
+          tools,
+          tool_choice: 'auto',
+          temperature,
+          max_tokens: maxTokens,
+        }),
+        timeoutMs,
+        parentSignal: signal,
+        fetchImpl,
+        skipDnsLookup,
+      });
+    };
+
+    let resp = await sendTurn(stripImages);
+    if (!resp.ok && !stripImages && messagesContainImages(history) && (resp.status === 400 || resp.status === 404 || resp.status === 422)) {
+      const peekText = redactSecrets(await resp.text());
+      if (/image|vision|multimodal|content|type|unsupported/i.test(peekText)) {
+        stripImages = true;
+        resp = await sendTurn(true);
+      } else if (/tool|function|choice|schema|unsupported/i.test(peekText)) {
+        return { toolsSupported: false, toolCallsExecuted, finalContent };
+      } else {
+        throw new ProviderHttpError(
+          resp.status,
+          `${providerLabel} error (${resp.status}): ${peekText.slice(0, 350)}`,
+        );
+      }
+    }
+
+    if (!resp.ok) {
+      if (resp.status === 400 || resp.status === 404 || resp.status === 422) {
+        const errText = redactSecrets(await resp.text());
+        if (step === 0 || /tool|function|choice|unsupported/i.test(errText)) {
+          return { toolsSupported: false, toolCallsExecuted, finalContent };
+        }
+      }
+      const errText = redactSecrets(await resp.text());
+      throw new ProviderHttpError(
+        resp.status,
+        `${providerLabel} error (${resp.status}): ${errText.slice(0, 350)}`,
+      );
+    }
+
+    const data = (await resp.json()) as {
+      choices?: Array<{
+        message?: {
+          content?: unknown;
+          tool_calls?: ByokToolCall[];
+        };
+      }>;
+    };
+    const msg = data.choices?.[0]?.message;
+    const textContent = extractChoiceText(msg?.content);
+    if (textContent) {
+      finalContent = textContent;
+    }
+
+    const toolCalls = Array.isArray(msg?.tool_calls) ? msg.tool_calls : [];
+    if (toolCalls.length === 0) {
+      return {
+        toolsSupported: toolCallsExecuted > 0,
+        toolCallsExecuted,
+        finalContent,
+      };
+    }
+
+    history.push({
+      role: 'assistant',
+      content: msg?.content && typeof msg.content === 'string' ? msg.content : null,
+      tool_calls: toolCalls,
+    });
+
+    const pendingVisualObservations: Array<{ imageUrl?: string | null; text?: string }> = [];
+    let shouldStop = false;
+
+    for (const tc of toolCalls) {
+      const fnName = tc.function?.name || '';
+      let parsedArgs: Record<string, unknown> = {};
+      try {
+        parsedArgs = tc.function?.arguments ? (JSON.parse(tc.function.arguments) as Record<string, unknown>) : {};
+      } catch {
+        parsedArgs = {};
+      }
+
+      toolCallsExecuted += 1;
+      const execRes = await executeTool(fnName, parsedArgs);
+      history.push({
+        role: 'tool',
+        tool_call_id: tc.id,
+        name: fnName,
+        content: JSON.stringify(execRes.result ?? { ok: true }),
+      });
+
+      if (execRes.injectImageDataUrl || execRes.injectText) {
+        pendingVisualObservations.push({
+          imageUrl: execRes.injectImageDataUrl,
+          text: execRes.injectText,
+        });
+      }
+      if (execRes.stopLoop) {
+        shouldStop = true;
+      }
+    }
+
+    if (shouldStop) {
+      return {
+        toolsSupported: true,
+        toolCallsExecuted,
+        finalContent,
+      };
+    }
+
+    if (pendingVisualObservations.length > 0) {
+      const latestObs = pendingVisualObservations[pendingVisualObservations.length - 1];
+      const parts: ByokMessagePart[] = [
+        {
+          type: 'text',
+          text:
+            latestObs.text ||
+            'Here is the updated live rendered browser output after your edits. Verify layout, visual polish, and zero errors; edit more files if needed or call finish_studio_polish.',
+        },
+      ];
+      if (latestObs.imageUrl && !stripImages) {
+        parts.push({ type: 'image_url', image_url: { url: latestObs.imageUrl } });
+      }
+      history.push({ role: 'user', content: stripImages ? parts[0].type === 'text' ? parts[0].text : '' : parts });
+    }
+  }
+
+  return {
+    toolsSupported: toolCallsExecuted > 0,
+    toolCallsExecuted,
+    finalContent,
   };
 }

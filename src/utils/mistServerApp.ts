@@ -10,6 +10,7 @@ import type {
   AiProviderId,
   MistProject,
   ProjectFile,
+  StudioVerificationReport,
   WebSearchConfig,
   WebSearchMode,
   WebSearchOutcome,
@@ -76,8 +77,11 @@ import {
   getHttpStatusFromError,
   probeProviderCapabilities,
   resolveByokRequestParams,
+  runByokToolLoop,
   streamByokCompletion,
   type ByokMessagePart,
+  type ByokToolDefinition,
+  type ByokToolLoopMessage,
 } from './byokClient';
 import {
   inspectRenderedPreviewInBrowser,
@@ -1509,6 +1513,121 @@ Return ONLY valid JSON: { "summary": "Brief description of fix", "files": [{ "pa
     return { files: currentFiles, verification, repairAttempts };
   }
 
+  const STUDIO_TOOLS: ByokToolDefinition[] = [
+    {
+      type: 'function',
+      function: {
+        name: 'read_project_file',
+        description: 'Read the complete source code of an existing project file.',
+        parameters: {
+          type: 'object',
+          properties: {
+            path: { type: 'string', description: 'Workspace-relative file path, e.g. src/App.tsx' },
+          },
+          required: ['path'],
+        },
+      },
+    },
+    {
+      type: 'function',
+      function: {
+        name: 'write_project_file',
+        description: 'Create or replace a project file with complete, working TypeScript/React/CSS code.',
+        parameters: {
+          type: 'object',
+          properties: {
+            path: { type: 'string', description: 'Workspace-relative file path, e.g. src/App.tsx' },
+            content: { type: 'string', description: 'Complete file content (never placeholders or ellipses).' },
+          },
+          required: ['path', 'content'],
+        },
+      },
+    },
+    {
+      type: 'function',
+      function: {
+        name: 'run_preview_in_browser',
+        description:
+          'Compile the current project files with esbuild and run them inside headless Chrome (1280x800 + 390x844 mobile check + primary button click probe), capturing a fresh screenshot and any runtime/console errors.',
+        parameters: {
+          type: 'object',
+          properties: {},
+        },
+      },
+    },
+    {
+      type: 'function',
+      function: {
+        name: 'finish_studio_polish',
+        description: 'Call once the app builds cleanly and renders visually with zero runtime/console/layout errors.',
+        parameters: {
+          type: 'object',
+          properties: {
+            summary: { type: 'string', description: 'Concise summary of fixes and UI/UX polish applied.' },
+          },
+          required: ['summary'],
+        },
+      },
+    },
+  ];
+
+  function collectBrowserIssues(inspection: PreviewInspectionResult): string[] {
+    const dom = inspection.domMetrics;
+    const issues: string[] = [];
+    if (inspection.runtimeErrors.length > 0) {
+      issues.push(`Uncaught JS runtime errors:\n- ${inspection.runtimeErrors.join('\n- ')}`);
+    }
+    if (inspection.consoleErrors.length > 0) {
+      issues.push(`Browser console errors:\n- ${inspection.consoleErrors.join('\n- ')}`);
+    }
+    if (inspection.interactionErrors && inspection.interactionErrors.length > 0) {
+      issues.push(
+        `Interactive click ("${dom?.clickedButtonLabel || 'primary button'}") threw runtime errors:\n- ${inspection.interactionErrors.join('\n- ')}`,
+      );
+    }
+    if (dom?.errorBannerText) {
+      issues.push(`Rendered error banner inside preview:\n${dom.errorBannerText}`);
+    }
+    if (dom && dom.rootTextLen === 0 && !dom.hasSizedCanvas) {
+      issues.push('Rendered preview appears blank (#root has 0 visible text characters and no sized <canvas>).');
+    }
+    if (dom && dom.canvasCount > 0 && !dom.hasSizedCanvas) {
+      issues.push('Found <canvas> element(s) with near-zero width/height (<= 20px).');
+    }
+    if (dom && dom.horizontalOverflowPx > 24) {
+      issues.push(`Desktop horizontal overflow detected (+${dom.horizontalOverflowPx}px wider than 1280px viewport).`);
+    }
+    if (dom && typeof dom.mobileOverflowPx === 'number' && dom.mobileOverflowPx > 24) {
+      issues.push(`Mobile 390px horizontal overflow detected (+${dom.mobileOverflowPx}px).`);
+    }
+    if (dom && dom.brokenImages > 0) {
+      issues.push(`Detected ${dom.brokenImages} broken image(s) with naturalWidth === 0.`);
+    }
+    return issues;
+  }
+
+  function buildStudioReport(params: {
+    polished: boolean;
+    polishSummary?: string;
+    toolCallsUsed: number;
+    iterations: number;
+    inspection?: PreviewInspectionResult;
+  }): StudioVerificationReport | undefined {
+    if (!params.inspection) return undefined;
+    return {
+      polished: params.polished,
+      polishSummary: params.polishSummary,
+      toolCallsUsed: params.toolCallsUsed,
+      iterations: params.iterations,
+      chromeAvailable: params.inspection.available,
+      runtimeErrorCount: params.inspection.runtimeErrors.length,
+      consoleErrorCount: params.inspection.consoleErrors.length,
+      mobileOverflowPx: params.inspection.domMetrics?.mobileOverflowPx,
+      inspectionMs: params.inspection.inspectionMs,
+      screenshotDataUrl: params.inspection.screenshotDataUrl,
+    };
+  }
+
   async function verifyRefinementResult(params: {
     inputFiles: ProjectFile[];
     refinedRawFiles: Array<{ path: string; language?: ProjectFile['language']; content: string }>;
@@ -1517,10 +1636,12 @@ Return ONLY valid JSON: { "summary": "Brief description of fix", "files": [{ "pa
     instruction: string;
     signal?: AbortSignal;
     onPhase?: (phase: string) => void;
+    onStudioSnapshot?: (screenshotDataUrl: string) => void;
   }): Promise<{
     files: ProjectFile[];
     verification: ProjectVerificationResult;
     repairAttempts: number;
+    studioReport?: StudioVerificationReport;
   }> {
     const validatedRefined = validateProjectFilesPayload(params.refinedRawFiles);
     const mergedForVerification = mergeProjectFiles(params.inputFiles, validatedRefined);
@@ -1540,18 +1661,63 @@ Return ONLY valid JSON: { "summary": "Brief description of fix", "files": [{ "pa
       signal: params.signal,
       onPhase: params.onPhase,
     });
+
+    let workingFiles = verified.files;
+    let workingVerification = verified.verification;
+    let studioReport: StudioVerificationReport | undefined;
+
+    if (studioPolishEnabled && workingVerification.buildOk && !params.signal?.aborted) {
+      params.onPhase?.('Verifying refined app in headless Chrome...');
+      const bundled = await bundleProjectToHtml({
+        files: workingFiles,
+        title: params.title,
+        includeInspector: true,
+        standaloneExport: false,
+      });
+      if (!bundled.bundleError) {
+        const inspect = await inspectPreviewFn(bundled.html);
+        if (inspect.screenshotDataUrl) {
+          params.onStudioSnapshot?.(inspect.screenshotDataUrl);
+        }
+        const issues = collectBrowserIssues(inspect);
+        if (issues.length > 0 && !params.signal?.aborted) {
+          const studioFix = await runStudioInspectAndPolish({
+            files: workingFiles,
+            title: params.title,
+            config: params.config,
+            prompt: params.instruction,
+            initialInspection: inspect,
+            signal: params.signal,
+            onPhase: params.onPhase,
+            onStudioSnapshot: params.onStudioSnapshot,
+          });
+          workingFiles = studioFix.files;
+          workingVerification = studioFix.verification;
+          studioReport = studioFix.studioReport;
+        } else {
+          studioReport = buildStudioReport({
+            polished: false,
+            toolCallsUsed: 0,
+            iterations: 0,
+            inspection: inspect,
+          });
+        }
+      }
+    }
+
     const inputByPath = new Map(
       params.inputFiles.map((f) => [normalizeProjectFilePath(f.path), f.content]),
     );
     const refinedPathSet = new Set(validatedRefined.map((f) => normalizeProjectFilePath(f.path)));
-    const deltaFiles = verified.files.filter((f) => {
+    const deltaFiles = workingFiles.filter((f) => {
       const cleanPath = normalizeProjectFilePath(f.path);
       return refinedPathSet.has(cleanPath) || inputByPath.get(cleanPath) !== f.content;
     });
     return {
       files: deltaFiles.length > 0 ? deltaFiles : validatedRefined,
-      verification: verified.verification,
+      verification: workingVerification,
       repairAttempts: verified.repairAttempts,
+      studioReport,
     };
   }
 
@@ -1561,6 +1727,7 @@ Return ONLY valid JSON: { "summary": "Brief description of fix", "files": [{ "pa
     config: AiProviderConfig;
     signal?: AbortSignal;
     onPhase?: (phase: string) => void;
+    onStudioSnapshot?: (screenshotDataUrl: string) => void;
   }): Promise<Record<string, unknown>> {
     const { parsed, prompt, config } = params;
     const rawFiles = Array.isArray(parsed.files) ? parsed.files : [];
@@ -1668,6 +1835,7 @@ Return JSON: { "content": "..." }`;
         summary: typeof parsed.summary === 'string' ? parsed.summary : '',
         signal: params.signal,
         onPhase: params.onPhase,
+        onStudioSnapshot: params.onStudioSnapshot,
       });
       parsed.files = studioResult.files;
       parsed.verification = studioResult.verification;
@@ -1676,6 +1844,9 @@ Return JSON: { "content": "..." }`;
       }
       if (studioResult.polished) {
         parsed.studioPolished = true;
+      }
+      if (studioResult.studioReport) {
+        parsed.studioReport = studioResult.studioReport;
       }
       if (studioResult.inspection) {
         parsed.studioInspection = {
@@ -1697,14 +1868,17 @@ Return JSON: { "content": "..." }`;
     config: AiProviderConfig;
     prompt: string;
     summary?: string;
+    initialInspection?: PreviewInspectionResult;
     signal?: AbortSignal;
     onPhase?: (phase: string) => void;
+    onStudioSnapshot?: (screenshotDataUrl: string) => void;
   }): Promise<{
     files: ProjectFile[];
     verification: ProjectVerificationResult;
     summary?: string;
     polished: boolean;
     inspection?: PreviewInspectionResult;
+    studioReport?: StudioVerificationReport;
   }> {
     let currentFiles = params.files;
     let verification = await verifyFinalProjectState({
@@ -1729,18 +1903,24 @@ Return JSON: { "content": "..." }`;
       return { files: currentFiles, verification, summary: params.summary, polished: false };
     }
 
-    params.onPhase?.('Running built app in headless browser, capturing screenshot & checking runtime...');
-    const bundledForInspect = await bundleProjectToHtml({
-      files: currentFiles,
-      title: params.title,
-      includeInspector: true,
-      standaloneExport: false,
-    });
-    if (bundledForInspect.bundleError) {
-      return { files: currentFiles, verification, summary: params.summary, polished: false };
+    let inspection = params.initialInspection;
+    if (!inspection) {
+      params.onPhase?.('Running built app in headless browser, capturing screenshot & checking runtime...');
+      const bundledForInspect = await bundleProjectToHtml({
+        files: currentFiles,
+        title: params.title,
+        includeInspector: true,
+        standaloneExport: false,
+      });
+      if (bundledForInspect.bundleError) {
+        return { files: currentFiles, verification, summary: params.summary, polished: false };
+      }
+      inspection = await inspectPreviewFn(bundledForInspect.html);
     }
 
-    const inspection = await inspectPreviewFn(bundledForInspect.html);
+    if (inspection.screenshotDataUrl) {
+      params.onStudioSnapshot?.(inspection.screenshotDataUrl);
+    }
     if (params.signal?.aborted) {
       return {
         files: currentFiles,
@@ -1748,34 +1928,16 @@ Return JSON: { "content": "..." }`;
         summary: params.summary,
         polished: false,
         inspection,
+        studioReport: buildStudioReport({
+          polished: false,
+          toolCallsUsed: 0,
+          iterations: 0,
+          inspection,
+        }),
       };
     }
 
-    const dom = inspection.domMetrics;
-    const issues: string[] = [];
-    if (inspection.runtimeErrors.length > 0) {
-      issues.push(`Uncaught JS runtime errors:\n- ${inspection.runtimeErrors.join('\n- ')}`);
-    }
-    if (inspection.consoleErrors.length > 0) {
-      issues.push(`Browser console errors:\n- ${inspection.consoleErrors.join('\n- ')}`);
-    }
-    if (dom?.errorBannerText) {
-      issues.push(`Rendered error banner inside preview:\n${dom.errorBannerText}`);
-    }
-    if (dom && dom.rootTextLen === 0 && !dom.hasSizedCanvas) {
-      issues.push('Rendered preview appears blank (#root has 0 visible text characters and no sized <canvas>).');
-    }
-    if (dom && dom.canvasCount > 0 && !dom.hasSizedCanvas) {
-      issues.push('Found <canvas> element(s) with near-zero width/height (<= 20px).');
-    }
-    if (dom && dom.horizontalOverflowPx > 24) {
-      issues.push(`Horizontal layout overflow detected (+${dom.horizontalOverflowPx}px wider than 1280px viewport).`);
-    }
-    if (dom && dom.brokenImages > 0) {
-      issues.push(`Detected ${dom.brokenImages} broken image(s) with naturalWidth === 0.`);
-    }
-
-    // If headless Chrome was unavailable and we have zero telemetry, skip blind extra call cleanly
+    let issues = collectBrowserIssues(inspection);
     if (!inspection.available && issues.length === 0) {
       return {
         files: currentFiles,
@@ -1783,29 +1945,30 @@ Return JSON: { "content": "..." }`;
         summary: params.summary,
         polished: false,
         inspection,
+        studioReport: buildStudioReport({
+          polished: false,
+          toolCallsUsed: 0,
+          iterations: 0,
+          inspection,
+        }),
       };
     }
 
-    params.onPhase?.(
-      issues.length > 0
-        ? 'Detected runtime/layout issues in browser — fixing automatically...'
-        : 'Inspecting rendered screenshot & upgrading UI/UX polish...',
-    );
+    const formatCritiquePrompt = (curFiles: ProjectFile[], curInspect: PreviewInspectionResult, curIssues: string[]) => {
+      const dom = curInspect.domMetrics;
+      const filesSnapshot = curFiles
+        .map((f) => `--- ${f.path} ---\n${f.content.slice(0, 6000)}`)
+        .join('\n\n');
+      const telemetryLines = dom
+        ? `DOM & Runtime Telemetry (1280x800 + 390x844 mobile check): visibleText=${dom.rootTextLen} chars, domNodes=${dom.elementCount}, canvases=${dom.canvasCount} (sized=${dom.hasSizedCanvas}), interactiveControls=${dom.interactiveCount}, clickedButton="${dom.clickedButtonLabel || 'none'}", desktopOverflow=${dom.horizontalOverflowPx}px, mobileOverflow=${dom.mobileOverflowPx ?? 0}px, brokenImages=${dom.brokenImages}.`
+        : 'Headless browser ran without DOM metrics.';
 
-    const filesSnapshot = currentFiles
-      .map((f) => `--- ${f.path} ---\n${f.content.slice(0, 6000)}`)
-      .join('\n\n');
+      const critiqueInstruction =
+        curIssues.length > 0
+          ? `CRITICAL ISSUES OBSERVED IN RUNNING BROWSER:\n${curIssues.join('\n\n')}\n\nFix ALL of these runtime, interactive, rendering, and responsive layout errors first, and also refine visual hierarchy & UX polish.`
+          : `No runtime errors were thrown in the browser. Inspect the attached rendered screenshot and layout metrics critically:\n1. Fix any visual defects, awkward spacing, poor contrast, cramped cards, or rough-sketch styling.\n2. Ensure interactive controls, micro-interactions, responsive mobile layout (390px), and domain realism look genuinely finished (AI Studio / production quality).\n3. Keep everything compiling cleanly with allowed imports ONLY ('react', 'react-dom/client', 'lucide-react', 'three', 'three/addons/*', and local files).`;
 
-    const telemetryLines = dom
-      ? `DOM Metrics (1280x800 headless browser): visibleText=${dom.rootTextLen} chars, domNodes=${dom.elementCount}, canvases=${dom.canvasCount} (sized=${dom.hasSizedCanvas}), interactiveControls=${dom.interactiveCount}, horizontalOverflow=${dom.horizontalOverflowPx}px, brokenImages=${dom.brokenImages}.`
-      : 'Headless browser ran without DOM metrics.';
-
-    const critiqueInstruction =
-      issues.length > 0
-        ? `CRITICAL ISSUES OBSERVED IN RUNNING BROWSER:\n${issues.join('\n\n')}\n\nFix ALL of these runtime, rendering, and layout errors first, and also refine visual hierarchy & UX polish.`
-        : `No runtime errors were thrown in the browser. Inspect the attached rendered screenshot and layout metrics critically:\n1. Fix any visual defects, awkward spacing, poor contrast, cramped cards, or rough-sketch styling.\n2. Ensure interactive controls, micro-interactions, responsive layout, and domain realism look genuinely finished (AI Studio / production quality).\n3. Keep everything compiling cleanly with allowed imports ONLY ('react', 'react-dom/client', 'lucide-react', 'three', 'three/addons/*', and local files).`;
-
-    const promptText = `You are Mist AI Studio's Principal Visual & Runtime Reviewer.
+      return `You are Mist AI Studio's Principal Visual & Runtime Engineer.
 
 Original User Request:
 "${params.prompt.trim()}"
@@ -1814,41 +1977,194 @@ ${telemetryLines}
 
 ${critiqueInstruction}
 
+You may EITHER:
+- Use Studio tools (read_project_file, write_project_file, run_preview_in_browser, finish_studio_polish) to inspect, edit, re-run in Chrome, see the new screenshot, and finish with zero errors, OR
+- Reply directly with valid JSON containing updated/improved files:
+{ "summary": "Concise summary of runtime fixes and visual/UX polish applied", "files": [{ "path": string, "language": string, "content": string }] }
+
 Current Working Project Files:
-${filesSnapshot}
+${filesSnapshot}`;
+    };
 
-Return ONLY valid JSON containing the updated/improved files (full complete file contents, never ellipses):
-{ "summary": "Concise summary of runtime fixes and visual/UX polish applied", "files": [{ "path": string, "language": string, "content": string }] }`;
+    let polishedAny = false;
+    let toolCallsUsed = 0;
+    let iterations = 0;
+    let polishSummary = '';
 
-    const userContent: string | ByokMessagePart[] = inspection.screenshotDataUrl
-      ? [
-          { type: 'text', text: promptText },
-          { type: 'image_url', image_url: { url: inspection.screenshotDataUrl } },
-        ]
-      : promptText;
+    params.onPhase?.(
+      issues.length > 0
+        ? 'Detected runtime/layout issues in Chrome — inspecting & fixing...'
+        : 'Inspecting rendered screenshot & upgrading UI/UX polish...',
+    );
+
+    const buildUserMsgContent = (curInspect: PreviewInspectionResult, textPrompt: string): string | ByokMessagePart[] =>
+      curInspect.screenshotDataUrl
+        ? [
+            { type: 'text', text: textPrompt },
+            { type: 'image_url', image_url: { url: curInspect.screenshotDataUrl } },
+          ]
+        : textPrompt;
+
+    // 1. Try Agentic Tool Loop first (supports both tool-calling models AND models that reply directly with JSON)
+    let workingFiles = [...currentFiles];
+    let wroteViaTools = false;
+    let fallbackJsonText = '';
 
     try {
-      const polishRaw = await callByokCompletionRaw({
+      const initialPromptText = formatCritiquePrompt(workingFiles, inspection, issues);
+      const toolHistory: ByokToolLoopMessage[] = [
+        {
+          role: 'system',
+          content: `${SYSTEM_GENERATOR_PROMPT}\nYou can inspect files, edit files, and re-run the live preview in headless Chrome using tools, or respond strictly with valid JSON.`,
+        },
+        {
+          role: 'user',
+          content: buildUserMsgContent(inspection, initialPromptText),
+        },
+      ];
+
+      const loopRes = await runByokToolLoop({
         config: params.config,
-        messages: [
-          {
-            role: 'system',
-            content: `${SYSTEM_GENERATOR_PROMPT}\nRespond strictly with valid JSON.`,
-          },
-          {
-            role: 'user',
-            content: userContent,
-          },
-        ],
-        jsonMode: true,
-        maxTokens: 12288,
+        messages: toolHistory,
+        tools: STUDIO_TOOLS,
+        maxSteps: 6,
+        maxTokens: 10240,
         signal: params.signal,
         fetchImpl: aiFetchImpl,
         skipDnsLookup,
+        executeTool: async (toolName, args) => {
+          if (toolName === 'read_project_file') {
+            const targetPath = normalizeProjectFilePath(String(args.path || ''));
+            const found = workingFiles.find(
+              (f) => normalizeProjectFilePath(f.path).toLowerCase() === targetPath.toLowerCase(),
+            );
+            return {
+              result: found
+                ? { path: found.path, content: found.content }
+                : { error: `File not found: ${targetPath}` },
+            };
+          }
+          if (toolName === 'write_project_file') {
+            const targetPath = normalizeProjectFilePath(String(args.path || 'src/App.tsx'));
+            const content = String(args.content || '');
+            if (!content.trim()) {
+              return { result: { error: 'Refusing empty file content.' } };
+            }
+            const validated = validateProjectFilesPayload([{ path: targetPath, content }]);
+            workingFiles = mergeProjectFiles(workingFiles, validated);
+            wroteViaTools = true;
+            params.onPhase?.(`Polishing ${targetPath} via Studio tools...`);
+            return { result: { ok: true, path: targetPath, bytes: content.length } };
+          }
+          if (toolName === 'run_preview_in_browser') {
+            params.onPhase?.('Re-running updated app in headless Chrome...');
+            const rebundle = await bundleProjectToHtml({
+              files: workingFiles,
+              title: params.title,
+              includeInspector: true,
+              standaloneExport: false,
+            });
+            if (rebundle.bundleError) {
+              return {
+                result: { ok: false, bundleError: rebundle.bundleError },
+                injectText: `Build failed with esbuild errors:\n${rebundle.bundleError}\nFix these imports/syntax errors with write_project_file and re-run preview.`,
+              };
+            }
+            const nextInspect = await inspectPreviewFn(rebundle.html);
+            inspection = nextInspect;
+            if (nextInspect.screenshotDataUrl) {
+              params.onStudioSnapshot?.(nextInspect.screenshotDataUrl);
+            }
+            issues = collectBrowserIssues(nextInspect);
+            return {
+              result: {
+                ok: issues.length === 0,
+                issues,
+                domMetrics: nextInspect.domMetrics,
+                runtimeErrors: nextInspect.runtimeErrors,
+                consoleErrors: nextInspect.consoleErrors,
+              },
+              injectImageDataUrl: nextInspect.screenshotDataUrl,
+              injectText:
+                issues.length > 0
+                  ? `Chrome detected ${issues.length} remaining issue(s):\n${issues.join('\n')}`
+                  : 'Chrome verification passed with 0 runtime errors and clean layout. Call finish_studio_polish if satisfied.',
+            };
+          }
+          if (toolName === 'finish_studio_polish') {
+            const s = typeof args.summary === 'string' ? args.summary.trim() : '';
+            if (s) polishSummary = s;
+            return { result: { ok: true }, stopLoop: true };
+          }
+          return { result: { error: `Unknown tool: ${toolName}` } };
+        },
       });
 
-      const polishObj = extractJsonObject(polishRaw);
-      if (Array.isArray(polishObj.files) && polishObj.files.length > 0) {
+      toolCallsUsed = loopRes.toolCallsExecuted;
+      fallbackJsonText = loopRes.finalContent;
+    } catch {
+      // Fall through cleanly to single-shot JSON critique-and-polish
+    }
+
+    if (wroteViaTools) {
+      iterations = 1;
+      const toolVerified = await verifyAndAutoRepairFiles({
+        files: workingFiles,
+        title: params.title,
+        config: params.config,
+        instruction: params.prompt,
+        signal: params.signal,
+        onPhase: params.onPhase,
+        maxRepairs: 1,
+      });
+      if (toolVerified.verification.buildOk) {
+        currentFiles = toolVerified.files;
+        verification = toolVerified.verification;
+        polishedAny = true;
+      }
+    } else {
+      // 2. Fallback or direct JSON output: parse finalContent if valid JSON, else call callByokCompletionRaw (up to 2 passes if issues remain)
+      for (let pass = 0; pass < 2; pass += 1) {
+        if (params.signal?.aborted) break;
+        iterations += 1;
+        let candidateRaw = pass === 0 ? fallbackJsonText : '';
+
+        let polishObj: Record<string, unknown> | null = null;
+        if (candidateRaw) {
+          try {
+            polishObj = extractJsonObject(candidateRaw);
+          } catch {
+            polishObj = null;
+          }
+        }
+
+        if (!polishObj || !Array.isArray(polishObj.files) || polishObj.files.length === 0) {
+          const critiquePrompt = formatCritiquePrompt(currentFiles, inspection, issues);
+          candidateRaw = await callByokCompletionRaw({
+            config: params.config,
+            messages: [
+              {
+                role: 'system',
+                content: `${SYSTEM_GENERATOR_PROMPT}\nRespond strictly with valid JSON.`,
+              },
+              {
+                role: 'user',
+                content: buildUserMsgContent(inspection, critiquePrompt),
+              },
+            ],
+            jsonMode: true,
+            maxTokens: 12288,
+            signal: params.signal,
+            fetchImpl: aiFetchImpl,
+            skipDnsLookup,
+          });
+          polishObj = extractJsonObject(candidateRaw);
+        }
+
+        if (!polishObj || !Array.isArray(polishObj.files) || polishObj.files.length === 0) {
+          break;
+        }
+
         const polishedValidated = validateProjectFilesPayload(
           polishObj.files.map((f) => {
             const entry = (f || {}) as { path?: string; language?: string; content?: string };
@@ -1871,45 +2187,75 @@ Return ONLY valid JSON containing the updated/improved files (full complete file
         });
 
         // Never regress a clean working build into a broken one
-        if (finalVerified.verification.buildOk) {
-          currentFiles = finalVerified.files;
-          verification = finalVerified.verification;
+        if (!finalVerified.verification.buildOk) {
+          break;
+        }
 
-          params.onPhase?.('Running final headless browser verification on polished app...');
-          const rebundle = await bundleProjectToHtml({
-            files: currentFiles,
-            title: params.title,
-            includeInspector: true,
-            standaloneExport: false,
-          });
-          const finalInspect = !rebundle.bundleError
-            ? await inspectPreviewFn(rebundle.html)
-            : inspection;
+        currentFiles = finalVerified.files;
+        verification = finalVerified.verification;
+        polishedAny = true;
+        if (typeof polishObj.summary === 'string' && polishObj.summary.trim()) {
+          polishSummary = polishObj.summary.trim();
+        }
 
-          const polishSummary =
-            typeof polishObj.summary === 'string' && polishObj.summary.trim()
-              ? polishObj.summary.trim()
-              : '';
+        params.onPhase?.('Running final headless Chrome verification on polished app...');
+        const rebundle = await bundleProjectToHtml({
+          files: currentFiles,
+          title: params.title,
+          includeInspector: true,
+          standaloneExport: false,
+        });
+        if (rebundle.bundleError) break;
 
-          return {
-            files: currentFiles,
-            verification,
-            summary: polishSummary || params.summary,
-            polished: true,
-            inspection: finalInspect,
-          };
+        inspection = await inspectPreviewFn(rebundle.html);
+        if (inspection.screenshotDataUrl) {
+          params.onStudioSnapshot?.(inspection.screenshotDataUrl);
+        }
+        issues = collectBrowserIssues(inspection);
+        const hasFatalBrowserError =
+          inspection.runtimeErrors.length > 0 ||
+          inspection.consoleErrors.length > 0 ||
+          (inspection.interactionErrors?.length ?? 0) > 0 ||
+          Boolean(inspection.domMetrics && inspection.domMetrics.rootTextLen === 0 && !inspection.domMetrics.hasSizedCanvas);
+        if (!hasFatalBrowserError) {
+          break;
+        }
+        // Fatal runtime/blank errors still remain -> loop into second targeted pass!
+        params.onPhase?.('Refining remaining Chrome runtime/layout issue...');
+      }
+    }
+
+    if (wroteViaTools && polishedAny && !params.signal?.aborted) {
+      params.onPhase?.('Running final headless Chrome verification on polished app...');
+      const rebundle = await bundleProjectToHtml({
+        files: currentFiles,
+        title: params.title,
+        includeInspector: true,
+        standaloneExport: false,
+      });
+      if (!rebundle.bundleError) {
+        inspection = await inspectPreviewFn(rebundle.html);
+        if (inspection.screenshotDataUrl) {
+          params.onStudioSnapshot?.(inspection.screenshotDataUrl);
         }
       }
-    } catch {
-      // Preserve clean verified initial build on polish failure/abort
     }
+
+    const report = buildStudioReport({
+      polished: polishedAny,
+      polishSummary: polishSummary || undefined,
+      toolCallsUsed,
+      iterations,
+      inspection,
+    });
 
     return {
       files: currentFiles,
       verification,
-      summary: params.summary,
-      polished: false,
+      summary: polishSummary || params.summary,
+      polished: polishedAny,
       inspection,
+      studioReport: report,
     };
   }
 
@@ -3286,6 +3632,11 @@ Return ONLY valid JSON containing the updated/improved files (full complete file
               completedFiles: seenPaths,
               chars: 0,
             }),
+          onStudioSnapshot: (screenshotDataUrl) =>
+            sendEvent({
+              type: 'studio_preview',
+              screenshotDataUrl,
+            }),
         });
         finalized.searchOutcome = searchOutcome;
         clearIncident(config.provider, config.model);
@@ -3474,6 +3825,7 @@ Return ONLY valid JSON containing the updated/improved files (full complete file
           verification: studioResult.verification,
           summary: studioResult.summary,
           studioPolished: studioResult.polished,
+          studioReport: studioResult.studioReport,
           studioInspection: studioResult.inspection
             ? {
                 available: studioResult.inspection.available,
@@ -3628,11 +3980,22 @@ Return ONLY valid JSON containing the updated/improved files (full complete file
                 completedFiles: seenPaths,
                 chars: 0,
               }),
+            onStudioSnapshot: (screenshotDataUrl) =>
+              sendEvent({
+                type: 'studio_preview',
+                screenshotDataUrl,
+              }),
           });
           parsed.files = refinedVerified.files;
           parsed.verification = refinedVerified.verification;
           if (refinedVerified.repairAttempts > 0) {
             parsed.repairAttempts = refinedVerified.repairAttempts;
+          }
+          if (refinedVerified.studioReport) {
+            parsed.studioReport = refinedVerified.studioReport;
+          }
+          if (refinedVerified.studioReport) {
+            parsed.studioReport = refinedVerified.studioReport;
           }
         }
         parsed.searchOutcome = searchOutcome;
@@ -3752,6 +4115,9 @@ Return ONLY valid JSON containing the updated/improved files (full complete file
           parsed.verification = refinedVerified.verification;
           if (refinedVerified.repairAttempts > 0) {
             parsed.repairAttempts = refinedVerified.repairAttempts;
+          }
+          if (refinedVerified.studioReport) {
+            parsed.studioReport = refinedVerified.studioReport;
           }
         }
         parsed.searchOutcome = searchOutcome;

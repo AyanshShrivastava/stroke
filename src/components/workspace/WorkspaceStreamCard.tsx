@@ -3,6 +3,7 @@ import { AlertTriangle, CheckCircle2, Globe, Loader2 } from 'lucide-react';
 import { motion } from 'motion/react';
 import type { AiStreamProgress } from '../../types/mist';
 import { MistMark } from '../MistLogo';
+import { StudioPipelineSteps } from '../StudioPipelineStatus';
 
 interface WorkspaceStreamCardProps {
   streamProgress: AiStreamProgress;
@@ -91,6 +92,12 @@ export default function WorkspaceStreamCard({
           ))}
         </div>
       )}
+
+      <StudioPipelineSteps
+        stage={streamProgress.studioStage}
+        phase={streamProgress.phase}
+        previewImage={streamProgress.studioPreviewImage}
+      />
     </motion.div>
   );
 }

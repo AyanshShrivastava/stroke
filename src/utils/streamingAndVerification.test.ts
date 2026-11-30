@@ -822,3 +822,202 @@ export default function App() { return <div className="max-w-full overflow-x-hid
     await new Promise<void>((resolve, reject) => server.close((err) => (err ? reject(err) : resolve())));
   }
 });
+
+test('Studio agentic tool loop calls write_project_file, run_preview_in_browser (with screenshot), and finish_studio_polish', async () => {
+  let turn = 0;
+  let browserChecks = 0;
+  let sawUpdatedScreenshot = false;
+
+  const app = createMistApp({
+    skipDnsLookup: true,
+    verifyAuthHeader: async () => ({
+      userId: 'user_tools',
+      uid: 'user_tools',
+      email: 'tools@example.com',
+      emailVerified: true,
+      idToken: 'tok_tools',
+    }),
+    inspectPreviewImpl: async () => {
+      browserChecks += 1;
+      if (browserChecks === 1) {
+        return {
+          available: true,
+          screenshotDataUrl: 'data:image/jpeg;base64,DRAFT_SHOT',
+          runtimeErrors: [],
+          consoleErrors: [],
+          interactionErrors: ['Click "Launch" threw Uncaught ReferenceError: launchApp is not defined'],
+          domMetrics: {
+            rootTextLen: 32,
+            elementCount: 8,
+            canvasCount: 0,
+            hasSizedCanvas: false,
+            brokenImages: 0,
+            horizontalOverflowPx: 0,
+            mobileOverflowPx: 44,
+            interactiveCount: 1,
+            clickedButtonLabel: 'Launch',
+            errorBannerText: '',
+          },
+          inspectionMs: 210,
+        };
+      }
+      return {
+        available: true,
+        screenshotDataUrl: 'data:image/jpeg;base64,POLISHED_SHOT',
+        runtimeErrors: [],
+        consoleErrors: [],
+        interactionErrors: [],
+        domMetrics: {
+          rootTextLen: 64,
+          elementCount: 14,
+          canvasCount: 0,
+          hasSizedCanvas: false,
+          brokenImages: 0,
+          horizontalOverflowPx: 0,
+          mobileOverflowPx: 0,
+          interactiveCount: 2,
+          clickedButtonLabel: 'Launch',
+          errorBannerText: '',
+        },
+        inspectionMs: 190,
+      };
+    },
+    aiFetchImpl: (async (_url, init) => {
+      turn += 1;
+      const bodyStr = String(init?.body || '');
+      if (turn === 1) {
+        return new Response(
+          JSON.stringify({
+            choices: [
+              {
+                message: {
+                  content: null,
+                  tool_calls: [
+                    {
+                      id: 'call_1',
+                      type: 'function',
+                      function: {
+                        name: 'write_project_file',
+                        arguments: JSON.stringify({
+                          path: 'src/App.tsx',
+                          content: `import React, { useState } from 'react';
+export default function App() {
+  const [launched, setLaunched] = useState(false);
+  return (
+    <div className="min-h-screen w-full max-w-full overflow-x-hidden p-6">
+      <button type="button" onClick={() => setLaunched(true)}>Launch</button>
+      {launched && <p>Live!</p>}
+    </div>
+  );
+}`,
+                        }),
+                      },
+                    },
+                    {
+                      id: 'call_2',
+                      type: 'function',
+                      function: {
+                        name: 'run_preview_in_browser',
+                        arguments: '{}',
+                      },
+                    },
+                  ],
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+
+      if (bodyStr.includes('data:image/jpeg;base64,POLISHED_SHOT')) {
+        sawUpdatedScreenshot = true;
+      }
+      return new Response(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                content: null,
+                tool_calls: [
+                  {
+                    id: 'call_3',
+                    type: 'function',
+                    function: {
+                      name: 'finish_studio_polish',
+                      arguments: JSON.stringify({
+                        summary: 'Fixed click handler crash and mobile width overflow via Studio tool loop.',
+                      }),
+                    },
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }) as typeof fetch,
+  });
+
+  const server = http.createServer(app);
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+  const addr = server.address() as AddressInfo;
+
+  try {
+    const resp = await fetch(`http://127.0.0.1:${addr.port}/api/ai/inspect-and-polish`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: 'Bearer mock-token',
+      },
+      body: JSON.stringify({
+        prompt: 'Build a launchpad app',
+        title: 'Launchpad',
+        files: [
+          {
+            id: 'f1',
+            path: 'src/App.tsx',
+            language: 'tsx',
+            content: 'import React from "react"; export default function App() { return <button onClick={() => launchApp()}>Launch</button>; }',
+          },
+          {
+            id: 'f2',
+            path: 'src/index.css',
+            language: 'css',
+            content: '@import "tailwindcss";\n',
+          },
+        ],
+        providerConfig: {
+          provider: 'custom',
+          name: 'OpenRouter',
+          baseUrl: 'https://openrouter.ai/api/v1',
+          model: 'openrouter/free',
+          apiKey: 'sk-or-tools',
+        },
+      }),
+    });
+    assert.equal(resp.status, 200);
+    const json = (await resp.json()) as {
+      studioPolished?: boolean;
+      studioReport?: {
+        polished: boolean;
+        toolCallsUsed?: number;
+        mobileOverflowPx?: number;
+        runtimeErrorCount: number;
+        screenshotDataUrl?: string | null;
+      };
+      files: Array<{ path: string; content: string }>;
+    };
+    assert.equal(turn, 2);
+    assert.equal(browserChecks, 3); // initial check + tool run_preview_in_browser + final verification
+    assert.equal(sawUpdatedScreenshot, true);
+    assert.equal(json.studioPolished, true);
+    assert.equal(json.studioReport?.toolCallsUsed, 3);
+    assert.equal(json.studioReport?.mobileOverflowPx, 0);
+    assert.equal(json.studioReport?.runtimeErrorCount, 0);
+    assert.ok(json.files.some((f) => f.path === 'src/App.tsx' && f.content.includes('setLaunched(true)')));
+  } finally {
+    await new Promise<void>((resolve, reject) => server.close((err) => (err ? reject(err) : resolve())));
+  }
+});
