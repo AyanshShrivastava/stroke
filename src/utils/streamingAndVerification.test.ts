@@ -559,3 +559,266 @@ export default function App() { return <div>Hello Mist</div>; }`,
   assert.equal(standaloneBundle.html.includes('MIST_PREVIEW_RUNTIME_ERROR'), false);
   assert.equal(standaloneBundle.html.includes('var forwardRuntimeErrors = true'), false);
 });
+
+test('Autonomous AI Studio loop executes preview, inspects screenshot + runtime error, polishes code, and re-verifies', async () => {
+  let inspectCalls = 0;
+  let modelCalls = 0;
+  let sawScreenshotAndError = false;
+
+  const app = createMistApp({
+    skipDnsLookup: true,
+    enableStudioPolishPass: true,
+    verifyAuthHeader: async () => ({
+      userId: 'user_studio',
+      uid: 'user_studio',
+      email: 'studio@example.com',
+      emailVerified: true,
+      idToken: 'tok_s',
+    }),
+    inspectPreviewImpl: async () => {
+      inspectCalls += 1;
+      if (inspectCalls === 1) {
+        return {
+          available: true,
+          screenshotDataUrl: 'data:image/jpeg;base64,/9j/4AAQSkZJRg==',
+          runtimeErrors: ['ReferenceError: missingScore is not defined'],
+          consoleErrors: [],
+          domMetrics: {
+            rootTextLen: 120,
+            elementCount: 15,
+            canvasCount: 0,
+            hasSizedCanvas: false,
+            brokenImages: 0,
+            horizontalOverflowPx: 0,
+            interactiveCount: 2,
+            errorBannerText: '',
+          },
+          inspectionMs: 420,
+        };
+      }
+      return {
+        available: true,
+        screenshotDataUrl: 'data:image/jpeg;base64,/9j/4AAQSkZJRg==',
+        runtimeErrors: [],
+        consoleErrors: [],
+        domMetrics: {
+          rootTextLen: 260,
+          elementCount: 28,
+          canvasCount: 0,
+          hasSizedCanvas: false,
+          brokenImages: 0,
+          horizontalOverflowPx: 0,
+          interactiveCount: 4,
+          errorBannerText: '',
+        },
+        inspectionMs: 390,
+      };
+    },
+    aiFetchImpl: (async (_url, init) => {
+      modelCalls += 1;
+      const bodyStr = String(init?.body || '');
+      if (modelCalls === 1) {
+        return new Response(
+          JSON.stringify({
+            choices: [
+              {
+                message: {
+                  content: JSON.stringify({
+                    projectName: 'Scoreboard Rough Sketch',
+                    summary: 'Initial draft',
+                    files: [
+                      {
+                        path: 'src/App.tsx',
+                        language: 'tsx',
+                        content: `import React from 'react';
+export default function App() { return <div>Scoreboard</div>; }`,
+                      },
+                    ],
+                  }),
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      sawScreenshotAndError =
+        bodyStr.includes('data:image/jpeg;base64,/9j/4AAQSkZJRg==') &&
+        bodyStr.includes('missingScore is not defined');
+      return new Response(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  summary: 'Fixed missingScore ReferenceError and polished layout',
+                  files: [
+                    {
+                      path: 'src/App.tsx',
+                      language: 'tsx',
+                      content: `import React, { useState } from 'react';
+export default function App() {
+  const [score, setScore] = useState(0);
+  return <button onClick={() => setScore((s) => s + 1)}>Score: {score}</button>;
+}`,
+                    },
+                  ],
+                }),
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }) as typeof fetch,
+  });
+
+  const server = http.createServer(app);
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+  const addr = server.address() as AddressInfo;
+
+  try {
+    const resp = await fetch(`http://127.0.0.1:${addr.port}/api/ai/generate`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: 'Bearer mock-token',
+      },
+      body: JSON.stringify({
+        prompt: 'Build an interactive live scoreboard',
+        providerConfig: {
+          provider: 'custom',
+          name: 'OpenRouter',
+          baseUrl: 'https://openrouter.ai/api/v1',
+          model: 'openrouter/free',
+          apiKey: 'sk-or-mock-key',
+        },
+      }),
+    });
+    assert.equal(resp.status, 200);
+    const json = (await resp.json()) as {
+      studioPolished?: boolean;
+      studioInspection?: { runtimeErrors: string[] };
+      verification?: { verified: boolean; buildOk: boolean };
+      files: Array<{ path: string; content: string }>;
+    };
+    assert.equal(inspectCalls, 2);
+    assert.equal(modelCalls, 2);
+    assert.equal(sawScreenshotAndError, true);
+    assert.equal(json.studioPolished, true);
+    assert.deepEqual(json.studioInspection?.runtimeErrors, []);
+    assert.equal(json.verification?.verified, true);
+    assert.ok(json.files.some((f) => f.path === 'src/App.tsx' && f.content.includes('setScore')));
+  } finally {
+    await new Promise<void>((resolve, reject) => server.close((err) => (err ? reject(err) : resolve())));
+  }
+});
+
+test('POST /api/ai/inspect-and-polish strips image_url cleanly for text-only BYOK models', async () => {
+  let polishAttempts = 0;
+  const app = createMistApp({
+    skipDnsLookup: true,
+    verifyAuthHeader: async () => ({
+      userId: 'user_text',
+      uid: 'user_text',
+      email: 'text@example.com',
+      emailVerified: true,
+      idToken: 'tok_t',
+    }),
+    inspectPreviewImpl: async () => ({
+      available: true,
+      screenshotDataUrl: 'data:image/jpeg;base64,/9j/4AAQSkZJRg==',
+      runtimeErrors: [],
+      consoleErrors: [],
+      domMetrics: {
+        rootTextLen: 40,
+        elementCount: 6,
+        canvasCount: 0,
+        hasSizedCanvas: false,
+        brokenImages: 0,
+        horizontalOverflowPx: 80,
+        interactiveCount: 1,
+        errorBannerText: '',
+      },
+      inspectionMs: 250,
+    }),
+    aiFetchImpl: (async (_url, init) => {
+      polishAttempts += 1;
+      const bodyStr = String(init?.body || '');
+      if (bodyStr.includes('image_url')) {
+        return new Response(
+          JSON.stringify({ error: { message: 'This model does not support image inputs.' } }),
+          { status: 400 },
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  summary: 'Fixed horizontal overflow cleanly',
+                  files: [
+                    {
+                      path: 'src/App.tsx',
+                      language: 'tsx',
+                      content: `import React from 'react';
+export default function App() { return <div className="max-w-full overflow-x-hidden">Polished</div>; }`,
+                    },
+                  ],
+                }),
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }) as typeof fetch,
+  });
+
+  const server = http.createServer(app);
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+  const addr = server.address() as AddressInfo;
+
+  try {
+    const resp = await fetch(`http://127.0.0.1:${addr.port}/api/ai/inspect-and-polish`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: 'Bearer mock-token',
+      },
+      body: JSON.stringify({
+        prompt: 'Fix mobile width overflow',
+        title: 'Overflow App',
+        files: [
+          {
+            id: 'f1',
+            path: 'src/App.tsx',
+            language: 'tsx',
+            content: 'import React from "react"; export default function App() { return <div className="w-[2000px]">Wide</div>; }',
+          },
+          {
+            id: 'f2',
+            path: 'src/index.css',
+            language: 'css',
+            content: '@import "tailwindcss";\n',
+          },
+        ],
+        providerConfig: {
+          provider: 'custom',
+          name: 'Groq (BYOK)',
+          baseUrl: 'https://api.groq.com/openai/v1',
+          model: 'llama-3.3-70b-versatile',
+          apiKey: 'gsk_mock',
+        },
+      }),
+    });
+    assert.equal(resp.status, 200);
+    const json = (await resp.json()) as { studioPolished?: boolean; files: Array<{ path: string; content: string }> };
+    assert.equal(polishAttempts, 2);
+    assert.equal(json.studioPolished, true);
+    assert.ok(json.files.some((f) => f.path === 'src/App.tsx' && f.content.includes('overflow-x-hidden')));
+  } finally {
+    await new Promise<void>((resolve, reject) => server.close((err) => (err ? reject(err) : resolve())));
+  }
+});

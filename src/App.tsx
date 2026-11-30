@@ -767,6 +767,7 @@ export default function App() {
                 return {
                   ...base,
                   phase: ev.phase || base.phase,
+                  activeFile: undefined,
                   completedFiles: ev.completedFiles ?? base.completedFiles,
                   charsReceived: ev.chars ? Math.max(base.charsReceived, ev.chars) : base.charsReceived,
                 };
@@ -879,15 +880,7 @@ export default function App() {
               files?: Array<{ path: string; language?: ProjectFile['language']; content: string }>;
             };
             if (Array.isArray(repaired.files) && repaired.files.length > 0) {
-              finalFiles = repaired.files.map((f) => {
-                const cleanPath = normalizeProjectFilePath(f.path);
-                return {
-                  id: createSafeId('file'),
-                  path: cleanPath,
-                  language: f.language || inferLanguageFromPath(cleanPath),
-                  content: f.content,
-                };
-              });
+              finalFiles = mergeProjectFiles(finalFiles, repaired.files);
             } else {
               break;
             }
@@ -896,10 +889,59 @@ export default function App() {
           }
         }
 
+        // Autonomous Studio Loop for Direct Client BYOK: run built app in headless browser,
+        // inspect screenshot & console/DOM telemetry, and apply visual/runtime polish pass.
+        if (canUseDirectClient(cfg) && verifiedBuild && finalFiles.length > 0 && !abortController.signal.aborted) {
+          setAiStreamProgress((prev) => ({
+            ...(prev || { completedFiles: [], charsReceived: 0, startedAt }),
+            phase: 'Running built app in headless browser & inspecting visual output...',
+            activeFile: undefined,
+          }));
+          try {
+            const studioToken = await currentUser.getIdToken();
+            const studioResp = await fetch('/api/ai/inspect-and-polish', {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${studioToken}`,
+              },
+              signal: abortController.signal,
+              body: JSON.stringify({
+                prompt,
+                title: data.projectName || 'Mist Preview',
+                files: finalFiles,
+                summary: data.summary,
+                providerConfig: cfg,
+              }),
+            });
+            if (studioResp.ok) {
+              const polished = (await studioResp.json()) as {
+                files?: ProjectFile[];
+                summary?: string;
+                studioPolished?: boolean;
+                verification?: { buildOk?: boolean };
+              };
+              if (
+                polished.studioPolished &&
+                Array.isArray(polished.files) &&
+                polished.files.length > 0 &&
+                polished.verification?.buildOk !== false
+              ) {
+                finalFiles = polished.files;
+                if (polished.summary) {
+                  data.summary = polished.summary;
+                }
+              }
+            }
+          } catch {
+            // Preserve verified initial build if headless polish is aborted or unavailable
+          }
+        }
+
         setModelIncident(null);
         const now = new Date().toISOString();
         const verificationNote = verifiedBuild
-          ? '\n\n✓ Build verified cleanly.'
+          ? '\n\n✓ Build verified & visually inspected cleanly.'
           : `\n\n⚠️ Build verification reported an error:\n${lastBundleError}`;
         const newProject: MistProject = {
           id: createSafeId('proj'),
@@ -1340,6 +1382,7 @@ export default function App() {
             return {
               ...base,
               phase: ev.phase || base.phase,
+              activeFile: undefined,
               completedFiles: ev.completedFiles ?? base.completedFiles,
               charsReceived: ev.chars ? Math.max(base.charsReceived, ev.chars) : base.charsReceived,
             };

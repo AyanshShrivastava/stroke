@@ -77,7 +77,12 @@ import {
   probeProviderCapabilities,
   resolveByokRequestParams,
   streamByokCompletion,
+  type ByokMessagePart,
 } from './byokClient';
+import {
+  inspectRenderedPreviewInBrowser,
+  type PreviewInspectionResult,
+} from './previewInspector';
 import {
   createFirestoreDeploymentStore,
   formatDeploymentUrl,
@@ -1193,6 +1198,8 @@ export interface MistAppDeps {
   turnstileSiteKey?: string;
   turnstileHostnames?: string;
   turnstileFetchImpl?: typeof fetch;
+  inspectPreviewImpl?: typeof inspectRenderedPreviewInBrowser;
+  enableStudioPolishPass?: boolean;
   verifyAuthHeader?: (authHeader?: string) => Promise<VerifiedClerkUser>;
   aiFetchImpl?: typeof fetch;
   searchFetchImpl?: typeof fetch;
@@ -1271,6 +1278,8 @@ export function createMistApp(deps: MistAppDeps = {}): Express {
     });
   const skipDnsLookup = deps.skipDnsLookup;
   const renderFetchImpl = deps.renderFetchImpl;
+  const inspectPreviewFn = deps.inspectPreviewImpl || inspectRenderedPreviewInBrowser;
+  const studioPolishEnabled = deps.enableStudioPolishPass ?? !deps.aiFetchImpl;
 
   const configuredTrustProxy =
     deps.trustProxy !== undefined
@@ -1649,7 +1658,259 @@ Return JSON: { "content": "..." }`;
     if (verifiedResult.repairAttempts > 0) {
       parsed.repairAttempts = verifiedResult.repairAttempts;
     }
+
+    if (studioPolishEnabled && verifiedResult.verification.buildOk && !params.signal?.aborted) {
+      const studioResult = await runStudioInspectAndPolish({
+        files: verifiedResult.files,
+        title: typeof parsed.projectName === 'string' ? parsed.projectName : 'Mist Preview',
+        config,
+        prompt,
+        summary: typeof parsed.summary === 'string' ? parsed.summary : '',
+        signal: params.signal,
+        onPhase: params.onPhase,
+      });
+      parsed.files = studioResult.files;
+      parsed.verification = studioResult.verification;
+      if (studioResult.summary) {
+        parsed.summary = studioResult.summary;
+      }
+      if (studioResult.polished) {
+        parsed.studioPolished = true;
+      }
+      if (studioResult.inspection) {
+        parsed.studioInspection = {
+          available: studioResult.inspection.available,
+          runtimeErrors: studioResult.inspection.runtimeErrors,
+          consoleErrors: studioResult.inspection.consoleErrors,
+          domMetrics: studioResult.inspection.domMetrics,
+          inspectionMs: studioResult.inspection.inspectionMs,
+        };
+      }
+    }
+
     return parsed;
+  }
+
+  async function runStudioInspectAndPolish(params: {
+    files: ProjectFile[];
+    title: string;
+    config: AiProviderConfig;
+    prompt: string;
+    summary?: string;
+    signal?: AbortSignal;
+    onPhase?: (phase: string) => void;
+  }): Promise<{
+    files: ProjectFile[];
+    verification: ProjectVerificationResult;
+    summary?: string;
+    polished: boolean;
+    inspection?: PreviewInspectionResult;
+  }> {
+    let currentFiles = params.files;
+    let verification = await verifyFinalProjectState({
+      files: currentFiles,
+      title: params.title,
+    });
+
+    if (!verification.buildOk) {
+      const preRepaired = await verifyAndAutoRepairFiles({
+        files: currentFiles,
+        title: params.title,
+        config: params.config,
+        instruction: params.prompt,
+        signal: params.signal,
+        onPhase: params.onPhase,
+      });
+      currentFiles = preRepaired.files;
+      verification = preRepaired.verification;
+    }
+
+    if (!verification.buildOk || params.signal?.aborted) {
+      return { files: currentFiles, verification, summary: params.summary, polished: false };
+    }
+
+    params.onPhase?.('Running built app in headless browser, capturing screenshot & checking runtime...');
+    const bundledForInspect = await bundleProjectToHtml({
+      files: currentFiles,
+      title: params.title,
+      includeInspector: true,
+      standaloneExport: false,
+    });
+    if (bundledForInspect.bundleError) {
+      return { files: currentFiles, verification, summary: params.summary, polished: false };
+    }
+
+    const inspection = await inspectPreviewFn(bundledForInspect.html);
+    if (params.signal?.aborted) {
+      return {
+        files: currentFiles,
+        verification,
+        summary: params.summary,
+        polished: false,
+        inspection,
+      };
+    }
+
+    const dom = inspection.domMetrics;
+    const issues: string[] = [];
+    if (inspection.runtimeErrors.length > 0) {
+      issues.push(`Uncaught JS runtime errors:\n- ${inspection.runtimeErrors.join('\n- ')}`);
+    }
+    if (inspection.consoleErrors.length > 0) {
+      issues.push(`Browser console errors:\n- ${inspection.consoleErrors.join('\n- ')}`);
+    }
+    if (dom?.errorBannerText) {
+      issues.push(`Rendered error banner inside preview:\n${dom.errorBannerText}`);
+    }
+    if (dom && dom.rootTextLen === 0 && !dom.hasSizedCanvas) {
+      issues.push('Rendered preview appears blank (#root has 0 visible text characters and no sized <canvas>).');
+    }
+    if (dom && dom.canvasCount > 0 && !dom.hasSizedCanvas) {
+      issues.push('Found <canvas> element(s) with near-zero width/height (<= 20px).');
+    }
+    if (dom && dom.horizontalOverflowPx > 24) {
+      issues.push(`Horizontal layout overflow detected (+${dom.horizontalOverflowPx}px wider than 1280px viewport).`);
+    }
+    if (dom && dom.brokenImages > 0) {
+      issues.push(`Detected ${dom.brokenImages} broken image(s) with naturalWidth === 0.`);
+    }
+
+    // If headless Chrome was unavailable and we have zero telemetry, skip blind extra call cleanly
+    if (!inspection.available && issues.length === 0) {
+      return {
+        files: currentFiles,
+        verification,
+        summary: params.summary,
+        polished: false,
+        inspection,
+      };
+    }
+
+    params.onPhase?.(
+      issues.length > 0
+        ? 'Detected runtime/layout issues in browser — fixing automatically...'
+        : 'Inspecting rendered screenshot & upgrading UI/UX polish...',
+    );
+
+    const filesSnapshot = currentFiles
+      .map((f) => `--- ${f.path} ---\n${f.content.slice(0, 6000)}`)
+      .join('\n\n');
+
+    const telemetryLines = dom
+      ? `DOM Metrics (1280x800 headless browser): visibleText=${dom.rootTextLen} chars, domNodes=${dom.elementCount}, canvases=${dom.canvasCount} (sized=${dom.hasSizedCanvas}), interactiveControls=${dom.interactiveCount}, horizontalOverflow=${dom.horizontalOverflowPx}px, brokenImages=${dom.brokenImages}.`
+      : 'Headless browser ran without DOM metrics.';
+
+    const critiqueInstruction =
+      issues.length > 0
+        ? `CRITICAL ISSUES OBSERVED IN RUNNING BROWSER:\n${issues.join('\n\n')}\n\nFix ALL of these runtime, rendering, and layout errors first, and also refine visual hierarchy & UX polish.`
+        : `No runtime errors were thrown in the browser. Inspect the attached rendered screenshot and layout metrics critically:\n1. Fix any visual defects, awkward spacing, poor contrast, cramped cards, or rough-sketch styling.\n2. Ensure interactive controls, micro-interactions, responsive layout, and domain realism look genuinely finished (AI Studio / production quality).\n3. Keep everything compiling cleanly with allowed imports ONLY ('react', 'react-dom/client', 'lucide-react', 'three', 'three/addons/*', and local files).`;
+
+    const promptText = `You are Mist AI Studio's Principal Visual & Runtime Reviewer.
+
+Original User Request:
+"${params.prompt.trim()}"
+
+${telemetryLines}
+
+${critiqueInstruction}
+
+Current Working Project Files:
+${filesSnapshot}
+
+Return ONLY valid JSON containing the updated/improved files (full complete file contents, never ellipses):
+{ "summary": "Concise summary of runtime fixes and visual/UX polish applied", "files": [{ "path": string, "language": string, "content": string }] }`;
+
+    const userContent: string | ByokMessagePart[] = inspection.screenshotDataUrl
+      ? [
+          { type: 'text', text: promptText },
+          { type: 'image_url', image_url: { url: inspection.screenshotDataUrl } },
+        ]
+      : promptText;
+
+    try {
+      const polishRaw = await callByokCompletionRaw({
+        config: params.config,
+        messages: [
+          {
+            role: 'system',
+            content: `${SYSTEM_GENERATOR_PROMPT}\nRespond strictly with valid JSON.`,
+          },
+          {
+            role: 'user',
+            content: userContent,
+          },
+        ],
+        jsonMode: true,
+        maxTokens: 12288,
+        signal: params.signal,
+        fetchImpl: aiFetchImpl,
+        skipDnsLookup,
+      });
+
+      const polishObj = extractJsonObject(polishRaw);
+      if (Array.isArray(polishObj.files) && polishObj.files.length > 0) {
+        const polishedValidated = validateProjectFilesPayload(
+          polishObj.files.map((f) => {
+            const entry = (f || {}) as { path?: string; language?: string; content?: string };
+            return {
+              path: entry.path || 'src/App.tsx',
+              language: entry.language,
+              content: String(entry.content || ''),
+            };
+          }),
+        );
+        const mergedCandidate = mergeProjectFiles(currentFiles, polishedValidated);
+        const finalVerified = await verifyAndAutoRepairFiles({
+          files: mergedCandidate,
+          title: params.title,
+          config: params.config,
+          instruction: params.prompt,
+          signal: params.signal,
+          onPhase: params.onPhase,
+          maxRepairs: 1,
+        });
+
+        // Never regress a clean working build into a broken one
+        if (finalVerified.verification.buildOk) {
+          currentFiles = finalVerified.files;
+          verification = finalVerified.verification;
+
+          params.onPhase?.('Running final headless browser verification on polished app...');
+          const rebundle = await bundleProjectToHtml({
+            files: currentFiles,
+            title: params.title,
+            includeInspector: true,
+            standaloneExport: false,
+          });
+          const finalInspect = !rebundle.bundleError
+            ? await inspectPreviewFn(rebundle.html)
+            : inspection;
+
+          const polishSummary =
+            typeof polishObj.summary === 'string' && polishObj.summary.trim()
+              ? polishObj.summary.trim()
+              : '';
+
+          return {
+            files: currentFiles,
+            verification,
+            summary: polishSummary || params.summary,
+            polished: true,
+            inspection: finalInspect,
+          };
+        }
+      }
+    } catch {
+      // Preserve clean verified initial build on polish failure/abort
+    }
+
+    return {
+      files: currentFiles,
+      verification,
+      summary: params.summary,
+      polished: false,
+      inspection,
+    };
   }
 
   app.get('/vendor/preview-runtime.js', async (_req, res) => {
@@ -3167,6 +3428,64 @@ Return JSON: { "content": "..." }`;
         });
         recordIncident(incident);
         res.status(status).json({ error: incident.message, incident });
+      }
+    },
+  );
+
+  // Autonomous browser inspection & visual/runtime polish endpoint (used by Direct Client BYOK flow too)
+  app.post(
+    '/api/ai/inspect-and-polish',
+    requireVerifiedAuth,
+    aiRateLimiter,
+    createBodySizeLimitMiddleware(BODY_LIMITS.AI_PROMPT, 'Inspect and polish request'),
+    async (req: AuthenticatedRequest, res) => {
+      const { prompt, title, files, summary, providerConfig } = req.body as {
+        prompt?: string;
+        title?: string;
+        files?: ProjectFile[];
+        summary?: string;
+        providerConfig?: AiProviderConfig;
+      };
+      let validatedProviderCfg: AiProviderConfig | undefined;
+      try {
+        if (providerConfig) validatedProviderCfg = validateAiProviderConfig(providerConfig);
+      } catch (valErr) {
+        sendSecurityErrorResponse(res, valErr, 400);
+        return;
+      }
+      const config = normalizeProviderConfigToStudio(validatedProviderCfg || providerConfig);
+      const abortController = new AbortController();
+      res.on('close', () => {
+        if (!res.writableEnded) abortController.abort();
+      });
+
+      try {
+        const validatedFiles = validateProjectFilesPayload(files || [], { requireNonEmpty: true });
+        const studioResult = await runStudioInspectAndPolish({
+          files: validatedFiles,
+          title: (title || 'Mist Preview').trim().slice(0, 120) || 'Mist Preview',
+          config,
+          prompt: (prompt || 'Polish UI/UX and fix any runtime/layout errors').trim(),
+          summary,
+          signal: abortController.signal,
+        });
+        res.json({
+          files: studioResult.files,
+          verification: studioResult.verification,
+          summary: studioResult.summary,
+          studioPolished: studioResult.polished,
+          studioInspection: studioResult.inspection
+            ? {
+                available: studioResult.inspection.available,
+                runtimeErrors: studioResult.inspection.runtimeErrors,
+                consoleErrors: studioResult.inspection.consoleErrors,
+                domMetrics: studioResult.inspection.domMetrics,
+                inspectionMs: studioResult.inspection.inspectionMs,
+              }
+            : undefined,
+        });
+      } catch (err) {
+        sendSecurityErrorResponse(res, err, 400);
       }
     },
   );

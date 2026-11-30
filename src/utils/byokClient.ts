@@ -94,9 +94,13 @@ export async function resolveByokRequestParams(
   return { config, providerLabel, endpoint, headers };
 }
 
+export type ByokMessagePart =
+  | { type: 'text'; text: string }
+  | { type: 'image_url'; image_url: { url: string } };
+
 export interface ByokCompletionOptions {
   config?: AiProviderConfig;
-  messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>;
+  messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string | ByokMessagePart[] }>;
   jsonMode?: boolean;
   temperature?: number;
   maxTokens?: number;
@@ -186,10 +190,30 @@ export async function callByokCompletionRaw(params: ByokCompletionOptions): Prom
     { skipDnsLookup },
   );
 
-  const runRequest = async (limitTokens: number, useJsonFormat: boolean) => {
+  const stripImagesFromMessages = (
+    input: ByokCompletionOptions['messages'],
+  ): ByokCompletionOptions['messages'] =>
+    input.map((msg) => {
+      if (typeof msg.content === 'string') return msg;
+      const textOnly = msg.content
+        .filter((p): p is { type: 'text'; text: string } => p.type === 'text')
+        .map((p) => p.text)
+        .join('\n\n');
+      return { ...msg, content: textOnly };
+    });
+
+  const hasImageParts = messages.some(
+    (m) => Array.isArray(m.content) && m.content.some((p) => p.type === 'image_url'),
+  );
+
+  const runRequest = async (
+    limitTokens: number,
+    useJsonFormat: boolean,
+    msgs: ByokCompletionOptions['messages'] = messages,
+  ) => {
     const body: Record<string, unknown> = {
       model: config.model,
-      messages,
+      messages: msgs,
       temperature,
       max_tokens: limitTokens,
     };
@@ -208,7 +232,22 @@ export async function callByokCompletionRaw(params: ByokCompletionOptions): Prom
   };
 
   let resp = await runRequest(maxTokens, jsonMode);
-  resp = await handleFormatOrAffordabilityRetry(resp, runRequest, { maxTokens, jsonMode, providerLabel });
+  if (!resp.ok && hasImageParts && (resp.status === 400 || resp.status === 404 || resp.status === 422)) {
+    const peekText = redactSecrets(await resp.text());
+    if (/image|vision|multimodal|content|type|unsupported/i.test(peekText)) {
+      resp = await runRequest(maxTokens, jsonMode, stripImagesFromMessages(messages));
+    } else {
+      throw new ProviderHttpError(
+        resp.status,
+        `${providerLabel} error (${resp.status}): ${peekText.slice(0, 350)}`,
+      );
+    }
+  }
+  resp = await handleFormatOrAffordabilityRetry(resp, (t, j) => runRequest(t, j), {
+    maxTokens,
+    jsonMode,
+    providerLabel,
+  });
 
   if (!resp.ok) {
     const errText = redactSecrets(await resp.text());
