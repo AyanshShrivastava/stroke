@@ -671,8 +671,13 @@ export default function App() {
           files?: Array<{ path: string; language?: ProjectFile['language']; content: string }>;
         } | null = null;
 
-        // Try direct browser-to-Gemini connection first to eliminate server load
-        if (canUseDirectClient(cfg)) {
+        const prefersFullServerPipeline =
+          studioSettingsRef.current.webSearchMode === 'on' ||
+          /\b(3d|three\.?js|shooter|fps|webgl|game|open[- ]world|flight|racing)\b/i.test(prompt);
+
+        // Use direct browser-to-BYOK streaming only for lightweight requests when Search: On isn't requested;
+        // complex 3D/game builds & grounded searches stream through Mist's full Studio + Chrome agentic loop.
+        if (canUseDirectClient(cfg) && !prefersFullServerPipeline) {
           try {
             data = await executeDirectGenerate({
               prompt,

@@ -1045,35 +1045,34 @@ export async function verifyFinalProjectState(params: {
 }
 
 // --- 4. Pure BYOK AI Generation & Prompt Templates ---
-const SYSTEM_GENERATOR_PROMPT = `You are Mist, a senior product designer, interactive game developer, and React + TypeScript + Tailwind CSS + Three.js engineer.
-Generate clean, cohesive, responsive, fully playable/interactive web apps with strong contrast, crisp typography, mobile support, and zero broken links.
+const SYSTEM_GENERATOR_PROMPT = `You are Mist AI Studio, a flagship product designer, 3D game architect, and senior React + TypeScript + Tailwind CSS + Three.js engineer.
+Your goal is Google AI Studio / AAA indie production quality in ONE build — NEVER ship tiny flat-box prototypes, empty black voids, or boilerplate skeletons.
 
-LIGHTWEIGHT & HIGH-RELIABILITY ARCHITECTURE RULES:
-- Structure each project cleanly into 2 to 5 cohesive files max (e.g., src/App.tsx + 1-3 well-defined files in src/components/* + src/index.css). Keep state & types coherent across files so zero imports or props are broken.
-- Verify that EVERY local import (e.g. import Header from './components/Header') matches an actual file you return AND that the exported default/named symbol exists identically.
+MODULAR ARCHITECTURE & RELIABILITY RULES:
+- Structure projects cleanly into modular focused files (typically 3 to 8 files such as src/App.tsx + focused game/domain modules under src/game/* or src/components/* + src/index.css). Keep state & types coherent across files so zero imports or props are broken.
+- Verify that EVERY local import (e.g. import { buildArenaWorld } from './game/worldBuilder') matches an actual file you return AND that the exported default/named symbol exists identically.
 - Write complete, rich, production-grade TypeScript code — NEVER use "// TODO", "...rest of code", empty click handlers, or placeholder cards.
 - Build genuine mobile-first + desktop responsive layouts (sm:, md:, lg: grids/flex, touch-friendly >=40px tap targets, no horizontal overflow on 390px viewports).
 - Use React 19, TypeScript (.tsx), and Tailwind CSS utility classes.
 - Allowed imports ONLY: 'react', 'react-dom/client', 'lucide-react', 'three', 'three/addons/*' (e.g., OrbitControls, RoomEnvironment), and local relative imports like './components/Navbar'.
 - NEVER import '@react-three/fiber', '@react-three/drei', 'framer-motion', 'axios', or any other external npm packages — they are NOT installed in Mist's runtime and WILL fail the build. For 3D scenes/games, ALWAYS use pure 'three' ('import * as THREE from "three"') inside useEffect.
-- NEVER use Sparkles, Star, or Wand icons from lucide-react; prefer crisp functional icons (Send, Play, RotateCcw, Cpu, ArrowRight, Terminal, Layers, Check, Pause, Trophy, Volume2).
+- NEVER use Sparkles, Star, or Wand icons from lucide-react; prefer crisp functional icons (Send, Play, RotateCcw, Cpu, ArrowRight, Terminal, Layers, Check, Pause, Trophy, Volume2, Crosshair, Shield, Zap).
 - NEVER return raw HTML documents ('<!doctype html>', '<script>', or raw HTML strings in JSX) — write pure TypeScript React components with working event handlers.
 - NEVER use <a href="/..."> links on interactive buttons (such as "Play Game", "Start", "Restart") — ALWAYS use <button type="button" onClick={...}> so clicks never navigate away from the app.
 - Ensure src/App.tsx is the default-exported root component and src/index.css starts with @import "tailwindcss";.
 - Never use broken external URLs like unsplash.com or external .hdr/.gltf files; use crisp inline SVG graphics, Canvas2D procedural art, or procedural Three.js geometry and CanvasTexture materials.
 
-2D GAME & CANVAS RULES (apply when building 2D games such as Subway Surfers 2D runners, arcade, platformers, or Canvas apps):
+2D GAME & CANVAS RULES (apply when building 2D games such as runners, arcade, platformers, or Canvas apps):
 - Mount a real <canvas ref={canvasRef} className="block w-full h-full touch-none" /> ALWAYS at the root of the viewport across all screens ('title', 'playing', 'paused', 'gameover') — NEVER conditionally mount <canvas> inside {screen === 'playing' && <canvas>} where useEffect([], []) misses it!
-- Keep high-frequency 60 FPS physics, lanes, player velocity, obstacles, coins, score, and input inside useRef objects driven by requestAnimationFrame(loop) with clamped dt = Math.min(rawDt, 0.05). Sync HUD numbers to React state cleanly.
-- Support keyboard controls (ArrowLeft/A, ArrowRight/D to switch lanes; ArrowUp/W/Space to jump; ArrowDown/S to slide/roll; Escape/P to pause) AND pointer/touch swipe or mobile tap controls.
-- On clicking "Play Game" (also Space/Enter on Title), immediately switch phaseRef.current = 'playing' and react phase state = 'playing', reset obstacles/score cleanly, and start active gameplay on the running canvas!
-- Put HUD overlays in a <div className="pointer-events-none fixed inset-0 ..."> wrapper with pointer-events-auto ONLY on buttons; NEVER put backdrop-blur over the active <canvas>.
+- Keep high-frequency 60 FPS physics, velocity, obstacles, coins, score, and input inside useRef objects driven by requestAnimationFrame(loop) with clamped dt = Math.min(rawDt, 0.05). Sync HUD numbers to React state cleanly.
+- Support keyboard controls AND pointer/touch swipe or mobile tap controls. Put HUD overlays in a <div className="pointer-events-none fixed inset-0 ..."> wrapper with pointer-events-auto ONLY on buttons; NEVER put backdrop-blur over the active <canvas>.
 
-THREE.JS & 3D RULES (apply when building 3D scenes, viewers, or 3D games):
-- Import * as THREE from 'three' (and optional 'three/addons/controls/OrbitControls.js' or 'three/addons/environments/RoomEnvironment.js').
-- Mount renderer.domElement inside a dedicated empty <div ref={mountRef} className="w-full h-full" /> inside useEffect(..., []), handle ResizeObserver/resize, cancel animation frame and call renderer.dispose() on unmount.
-- Use THREE.ACESFilmicToneMapping, PMREMGenerator + RoomEnvironment for rich metallic/PBR reflections, and a warm DirectionalLight + cool HemisphereLight fill.
-- Build multi-part THREE.Group objects and procedural CanvasTextures (zero external 404 texture URLs), and never place CSS backdrop-blur over the WebGL viewport.
+THREE.JS 3D GAME & WORLD CRAFT RULES (CRITICAL when building ANY 3D shooter, FPS, TPS, racer, or 3D scene):
+- NEVER build a flat top-down orthographic pitch-black box game with 2D squares! Whenever the prompt asks for a 3D game / shooter / Three.js experience, build a true rich 3D PerspectiveCamera world (first-person viewmodel or dynamic over-the-shoulder 3rd-person camera) with genuine spatial depth. Split complex logic across dedicated modules (e.g. src/game/worldBuilder.ts, src/game/weapons.ts, src/game/enemies.ts, src/game/sound.ts, src/components/GameHUD.tsx).
+- Mandatory Lighting & Atmosphere: Set scene.background + scene.fog (THREE.FogExp2 or THREE.Fog) matching a crafted daylight sky dome or dusk/cyber-dusk gradient ShaderMaterial/CanvasTexture sphere — NEVER a pure pitch-black unlit void! Configure renderer.toneMapping = THREE.ACESFilmicToneMapping, PMREMGenerator + RoomEnvironment reflections, cast/receive shadows on directional sun light + HemisphereLight bounce fill + local dynamic muzzle/explosion PointLights.
+- Mandatory World & Architecture: Generate procedural CanvasTexture maps (roads/markings, terrain grass/concrete grid panels, building facades, crates, foliage) with zero external image URLs. Surround an enclosed/scoped playable arena with roads, multi-part cover buildings/barriers, vehicles/props, and distant mountain/skyline silhouettes.
+- Mandatory Weapons, Combat & Enemies: Build articulated multi-part THREE.Group 3D weapon viewmodels attached cleanly to the camera (or player rig) with recoil kickback, weapon switching (1-4 keys & clickable bar), muzzle flash mesh + dynamic tracer bolts + impact spark particles + hitmarkers! Build multi-part 3D humanoid/mech enemy rigs (head/visor, torso, limbs, floating health bar or visor glow) with patrol/chase/strafe AI and player collision against arena cover!
+- Controls, Audio & Flagship HUD: Support desktop WASD + Mouse look (pointer lock on Play/click + click-drag/touch look fallback so it works cleanly even without pointer lock!), Jump (Space), Sprint/Dash (Shift), Reload (R), AND full on-screen mobile virtual joystick + Shoot/Aim/Jump/Reload buttons. Include procedural Web Audio API sound synthesis (gunshot, rail zap, hitmarker ping, reload click, damage thud). Render a sharp tactical HUD (crosshair, ammo & weapon cards, HP/shield bar, match clock/wave, kills, minimap/kill-feed).
 
 LIVE AI FEATURES & ACTIVE API KEY GUARANTEE:
 - Mist ALREADY authenticates and configures the user's active BYOK API key on the Mist backend behind POST /api/app-ai and window.mistAI.complete() / window.mistAI.chat().
@@ -1137,7 +1136,7 @@ export function buildGenerateUserPrompt(
 
 CRITICAL OUTPUT RULES:
 - "src/App.tsx" MUST be the VERY FIRST file in the "files" array and MUST default-export App (export default function App()).
-- Keep architecture tight (2 to 5 well-structured files max), verify all relative imports match returned files cleanly, and complete EVERY component and handler without placeholders or truncation.
+- Split non-trivial apps and 3D games cleanly into 3 to 8 focused modules (e.g. worldBuilder.ts, weapons.ts, enemies.ts, sound.ts, HUD.tsx, App.tsx), verify all relative imports match returned files cleanly, and complete EVERY component and handler without placeholders or truncation.
 - Also include "src/index.css" starting with @import "tailwindcss";.
 - Respond strictly with valid JSON matching this shape:
 {
@@ -1650,6 +1649,18 @@ Return ONLY valid JSON: { "summary": "Brief description of fix", "files": [{ "pa
     if (dom && dom.brokenImages > 0) {
       issues.push(`Detected ${dom.brokenImages} broken image(s) with naturalWidth === 0.`);
     }
+    if (dom?.visualStats) {
+      const vs = dom.visualStats;
+      if (dom.canvasCount > 0 && (vs.nearBlackRatio > 0.86 || vs.dominantBucketRatio > 0.90) && vs.colorVarietyCount < 16) {
+        issues.push(
+          `VISUAL SCENE DEFECT: Rendered canvas viewport is ${Math.round(vs.nearBlackRatio * 100)}% near-black / ${Math.round(vs.dominantBucketRatio * 100)}% uniform void (colorVariety=${vs.colorVarietyCount}, meanLuminance=${vs.meanLuminance}). Do NOT render flat cubes or dots on an empty black background: upgrade immediately with PerspectiveCamera depth, sky/atmosphere dome + fog, lit procedural CanvasTexture terrain/architecture, multi-part 3D models/weapon viewmodels, particle FX, and a full tactical HUD!`,
+        );
+      } else if (vs.dominantBucketRatio > 0.95 && vs.colorVarietyCount < 6) {
+        issues.push(
+          `VISUAL RENDER DEFECT: Viewport is ${Math.round(vs.dominantBucketRatio * 100)}% uniform single color (colorVariety=${vs.colorVarietyCount}). Ensure rich visible UI, contrast, and rendered content.`,
+        );
+      }
+    }
     return issues;
   }
 
@@ -2007,13 +2018,13 @@ Return JSON: { "content": "..." }`;
         .map((f) => `--- ${f.path} ---\n${f.content.slice(0, 6000)}`)
         .join('\n\n');
       const telemetryLines = dom
-        ? `DOM & Runtime Telemetry (1280x800 + 390x844 mobile check): visibleText=${dom.rootTextLen} chars, domNodes=${dom.elementCount}, canvases=${dom.canvasCount} (sized=${dom.hasSizedCanvas}), interactiveControls=${dom.interactiveCount}, clickedButton="${dom.clickedButtonLabel || 'none'}", desktopOverflow=${dom.horizontalOverflowPx}px, mobileOverflow=${dom.mobileOverflowPx ?? 0}px, brokenImages=${dom.brokenImages}.`
+        ? `DOM, Pixel & Runtime Telemetry (1280x800 + 390x844 mobile check): visibleText=${dom.rootTextLen} chars, domNodes=${dom.elementCount}, canvases=${dom.canvasCount} (sized=${dom.hasSizedCanvas}), interactiveControls=${dom.interactiveCount}, clickedButton="${dom.clickedButtonLabel || 'none'}", desktopOverflow=${dom.horizontalOverflowPx}px, mobileOverflow=${dom.mobileOverflowPx ?? 0}px, brokenImages=${dom.brokenImages}${dom.visualStats ? `, meanLuminance=${dom.visualStats.meanLuminance}/255, nearBlack=${Math.round(dom.visualStats.nearBlackRatio * 100)}%, colorVariety=${dom.visualStats.colorVarietyCount}` : ''}.`
         : 'Headless browser ran without DOM metrics.';
 
       const critiqueInstruction =
         curIssues.length > 0
-          ? `CRITICAL ISSUES OBSERVED IN RUNNING BROWSER:\n${curIssues.join('\n\n')}\n\nFix ALL of these runtime, interactive, rendering, and responsive layout errors first, and also refine visual hierarchy & UX polish.`
-          : `No runtime errors were thrown in the browser. Inspect the attached rendered screenshot and layout metrics critically:\n1. Fix any visual defects, awkward spacing, poor contrast, cramped cards, or rough-sketch styling.\n2. Ensure interactive controls, micro-interactions, responsive mobile layout (390px), and domain realism look genuinely finished (AI Studio / production quality).\n3. Keep everything compiling cleanly with allowed imports ONLY ('react', 'react-dom/client', 'lucide-react', 'three', 'three/addons/*', and local files).`;
+          ? `CRITICAL ISSUES OBSERVED IN RUNNING BROWSER:\n${curIssues.join('\n\n')}\n\nFix ALL of these runtime, interactive, visual-void, and responsive layout errors cleanly, and elevate the entire build into a rich Google AI Studio production experience.`
+          : `Inspect the attached rendered screenshot critically like Google AI Studio's Principal Designer & Graphics Engineer:\n1. If this looks like a sparse rough sketch, dark void, flat colored boxes, or minimalist wireframe, DO NOT settle for tiny cosmetic tweaks — substantially upgrade it (modular files, PerspectiveCamera 3D depth/skybox/fog/CanvasTextures/articulated models/muzzle flash & particles for 3D games, or rich tactile UI hierarchy & interactivity for web apps).\n2. Ensure responsive mobile layout (390px) + desktop controls work smoothly.\n3. Keep everything compiling cleanly with allowed imports ONLY ('react', 'react-dom/client', 'lucide-react', 'three', 'three/addons/*', and local files).`;
 
       return `You are Mist AI Studio's Principal Visual & Runtime Engineer.
 
@@ -2074,8 +2085,8 @@ ${filesSnapshot}`;
         config: params.config,
         messages: toolHistory,
         tools: STUDIO_TOOLS,
-        maxSteps: 6,
-        maxTokens: 10240,
+        maxSteps: 8,
+        maxTokens: 16384,
         signal: params.signal,
         fetchImpl: aiFetchImpl,
         skipDnsLookup,

@@ -6,6 +6,13 @@ import net from 'node:net';
 import nodeCrypto from 'node:crypto';
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 
+export interface PreviewVisualStats {
+  meanLuminance: number;
+  nearBlackRatio: number;
+  dominantBucketRatio: number;
+  colorVarietyCount: number;
+}
+
 export interface PreviewDomMetrics {
   rootTextLen: number;
   elementCount: number;
@@ -17,6 +24,7 @@ export interface PreviewDomMetrics {
   interactiveCount: number;
   clickedButtonLabel?: string | null;
   errorBannerText: string;
+  visualStats?: PreviewVisualStats;
 }
 
 export interface PreviewInspectionResult {
@@ -507,6 +515,58 @@ export async function inspectRenderedPreviewInBrowser(
       typeof shotRes?.data === 'string' && shotRes.data.length > 0
         ? `data:image/jpeg;base64,${shotRes.data}`
         : null;
+
+    // Sample rendered screenshot pixels (works identically for HTML, Canvas2D, and WebGL)
+    if (screenshotDataUrl) {
+      try {
+        const visualEval = await cdp.send('Runtime.evaluate', {
+          awaitPromise: true,
+          returnByValue: true,
+          expression: `new Promise((resolve) => {
+            const img = new Image();
+            img.onload = () => {
+              try {
+                const w = 48, h = 30;
+                const c = document.createElement('canvas');
+                c.width = w;
+                c.height = h;
+                const ctx = c.getContext('2d');
+                if (!ctx) { resolve(null); return; }
+                ctx.drawImage(img, 0, 0, w, h);
+                const data = ctx.getImageData(0, 0, w, h).data;
+                const buckets = new Map();
+                let lumSum = 0, nearBlack = 0, total = w * h;
+                for (let i = 0; i < data.length; i += 4) {
+                  const r = data[i], g = data[i + 1], b = data[i + 2];
+                  const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+                  lumSum += lum;
+                  if (r < 22 && g < 22 && b < 22) nearBlack += 1;
+                  const key = ((r >> 5) << 6) | ((g >> 5) << 3) | (b >> 5);
+                  buckets.set(key, (buckets.get(key) || 0) + 1);
+                }
+                let maxBucket = 0;
+                for (const count of buckets.values()) {
+                  if (count > maxBucket) maxBucket = count;
+                }
+                resolve({
+                  meanLuminance: Math.round(lumSum / total),
+                  nearBlackRatio: Number((nearBlack / total).toFixed(3)),
+                  dominantBucketRatio: Number((maxBucket / total).toFixed(3)),
+                  colorVarietyCount: buckets.size,
+                });
+              } catch { resolve(null); }
+            };
+            img.onerror = () => resolve(null);
+            img.src = ${JSON.stringify(screenshotDataUrl)};
+          })`,
+        });
+        if (visualEval?.result?.value && typeof visualEval.result.value === 'object') {
+          metrics.visualStats = visualEval.result.value as PreviewVisualStats;
+        }
+      } catch {
+        // Non-fatal pixel sampling failure
+      }
+    }
 
     // Probe responsive mobile layout (390x844) without polluting desktop screenshot
     try {

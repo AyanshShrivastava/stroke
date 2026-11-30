@@ -1021,3 +1021,159 @@ export default function App() {
     await new Promise<void>((resolve, reject) => server.close((err) => (err ? reject(err) : resolve())));
   }
 });
+
+test('Studio visual audit detects black-void canvas prototype and upgrades to lit 3D modular scene', async () => {
+  let inspectCount = 0;
+  let sawVisualVoidDiagnostic = false;
+
+  const app = createMistApp({
+    skipDnsLookup: true,
+    verifyAuthHeader: async () => ({
+      userId: 'user_visual',
+      uid: 'user_visual',
+      email: 'visual@example.com',
+      emailVerified: true,
+      idToken: 'tok_v',
+    }),
+    inspectPreviewImpl: async () => {
+      inspectCount += 1;
+      if (inspectCount === 1) {
+        return {
+          available: true,
+          screenshotDataUrl: 'data:image/jpeg;base64,BLACK_VOID_SHOT',
+          runtimeErrors: [],
+          consoleErrors: [],
+          interactionErrors: [],
+          domMetrics: {
+            rootTextLen: 22,
+            elementCount: 6,
+            canvasCount: 1,
+            hasSizedCanvas: true,
+            brokenImages: 0,
+            horizontalOverflowPx: 0,
+            mobileOverflowPx: 0,
+            interactiveCount: 1,
+            errorBannerText: '',
+            visualStats: {
+              meanLuminance: 4,
+              nearBlackRatio: 0.96,
+              dominantBucketRatio: 0.96,
+              colorVarietyCount: 4,
+            },
+          },
+          inspectionMs: 240,
+        };
+      }
+      return {
+        available: true,
+        screenshotDataUrl: 'data:image/jpeg;base64,RICH_LIT_ARENA',
+        runtimeErrors: [],
+        consoleErrors: [],
+        interactionErrors: [],
+        domMetrics: {
+          rootTextLen: 140,
+          elementCount: 28,
+          canvasCount: 1,
+          hasSizedCanvas: true,
+          brokenImages: 0,
+          horizontalOverflowPx: 0,
+          mobileOverflowPx: 0,
+          interactiveCount: 6,
+          errorBannerText: '',
+          visualStats: {
+            meanLuminance: 132,
+            nearBlackRatio: 0.08,
+            dominantBucketRatio: 0.19,
+            colorVarietyCount: 68,
+          },
+        },
+        inspectionMs: 260,
+      };
+    },
+    aiFetchImpl: (async (_url, init) => {
+      const bodyStr = String(init?.body || '');
+      if (bodyStr.includes('VISUAL SCENE DEFECT') && bodyStr.includes('96% near-black')) {
+        sawVisualVoidDiagnostic = true;
+      }
+      return new Response(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  summary: 'Upgraded dark void box prototype into lit atmospheric 3D arena with tactical HUD.',
+                  files: [
+                    {
+                      path: 'src/worldBuilder.ts',
+                      language: 'ts',
+                      content: 'export function getArenaTitle() { return "Nexus Daylight Arena"; }',
+                    },
+                    {
+                      path: 'src/App.tsx',
+                      language: 'tsx',
+                      content: `import React from 'react';
+import { getArenaTitle } from './worldBuilder';
+export default function App() {
+  return <div className="min-h-screen bg-sky-900 text-white p-4"><h1>{getArenaTitle()}</h1><canvas className="w-full h-96" /></div>;
+}`,
+                    },
+                  ],
+                }),
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }) as typeof fetch,
+  });
+
+  const server = http.createServer(app);
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+  const addr = server.address() as AddressInfo;
+
+  try {
+    const resp = await fetch(`http://127.0.0.1:${addr.port}/api/ai/inspect-and-polish`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: 'Bearer mock-token',
+      },
+      body: JSON.stringify({
+        prompt: 'build me a 3D shooter',
+        title: 'Neon Pulse',
+        files: [
+          {
+            id: 'f1',
+            path: 'src/App.tsx',
+            language: 'tsx',
+            content: 'import React from "react"; export default function App() { return <div><canvas className="w-full h-full" /><div>Score: 0</div></div>; }',
+          },
+          {
+            id: 'f2',
+            path: 'src/index.css',
+            language: 'css',
+            content: '@import "tailwindcss";\n',
+          },
+        ],
+        providerConfig: {
+          provider: 'custom',
+          name: 'OpenRouter',
+          baseUrl: 'https://openrouter.ai/api/v1',
+          model: 'openrouter/free',
+          apiKey: 'sk-or-visual',
+        },
+      }),
+    });
+    assert.equal(resp.status, 200);
+    const json = (await resp.json()) as {
+      studioPolished?: boolean;
+      files: Array<{ path: string; content: string }>;
+    };
+    assert.equal(sawVisualVoidDiagnostic, true);
+    assert.equal(json.studioPolished, true);
+    assert.ok(json.files.some((f) => f.path === 'src/worldBuilder.ts'));
+  } finally {
+    await new Promise<void>((resolve, reject) => server.close((err) => (err ? reject(err) : resolve())));
+  }
+});
