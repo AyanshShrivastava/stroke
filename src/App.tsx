@@ -677,6 +677,7 @@ export default function App() {
             data = await executeDirectGenerate({
               prompt,
               config: cfg,
+              enableAppAi: enableAppAiForBuild,
               signal: abortController.signal,
               onProgress: (ev) => {
                 setAiStreamProgress((prev) => {
@@ -926,10 +927,37 @@ export default function App() {
                 files: finalFiles,
                 summary: data.summary,
                 providerConfig: cfg,
+                stream: true,
               }),
             });
             if (studioResp.ok) {
-              const polished = (await studioResp.json()) as {
+              const contentType = studioResp.headers.get('content-type') || '';
+              const polished = (contentType.includes('text/event-stream')
+                ? await consumeAiSseStream(studioResp, (ev) => {
+                    setAiStreamProgress((prev) => {
+                      const base = prev || {
+                        phase: 'Inspecting in Chrome...',
+                        completedFiles: [],
+                        charsReceived: 0,
+                        startedAt,
+                      };
+                      if (ev.type === 'phase') {
+                        return {
+                          ...base,
+                          phase: ev.phase || base.phase,
+                          activeFile: undefined,
+                        };
+                      }
+                      if (ev.type === 'studio_preview' && ev.screenshotDataUrl) {
+                        return {
+                          ...base,
+                          studioPreviewImage: ev.screenshotDataUrl,
+                        };
+                      }
+                      return base;
+                    });
+                  })
+                : await studioResp.json()) as {
                 files?: ProjectFile[];
                 summary?: string;
                 studioPolished?: boolean;

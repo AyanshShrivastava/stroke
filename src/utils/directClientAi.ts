@@ -330,11 +330,12 @@ export async function consumeOpenAiCompatibleSseStream(params: {
 export async function executeDirectGenerate(options: {
   prompt: string;
   config: AiProviderConfig;
+  enableAppAi?: boolean;
   signal?: AbortSignal;
   onProgress?: (event: DirectStreamProgressEvent) => void;
   fetchImpl?: typeof fetch;
 }): Promise<DirectGeneratedProject> {
-  const { prompt, config, signal, onProgress, fetchImpl } = options;
+  const { prompt, config, enableAppAi, signal, onProgress, fetchImpl } = options;
   const { url, headers } = resolveDirectEndpoint(config);
 
   onProgress?.({
@@ -343,28 +344,46 @@ export async function executeDirectGenerate(options: {
     chars: 0,
   });
 
+  const aiDirective = enableAppAi
+    ? '\n- Interactive App AI Runtime is enabled: wire real fetch(\'/api/app-ai\', { method: \'POST\', headers: { \'Content-Type\': \'application/json\' }, body: JSON.stringify({ prompt, messages, systemInstruction }) }) calls directly in the generated UI with real loading & error states.'
+    : '\n- Do NOT include AI chatbots, "Ask AI" sidebars, or /api/app-ai calls unless requested — build a complete self-contained application.';
+
   const userMessage = `Build a complete React + TypeScript + Tailwind CSS web app for this request:
 "${prompt.trim()}"
+${aiDirective}
 
 Make sure src/App.tsx is the default export and first file. Return only valid JSON.`;
 
-  const payload = {
+  const basePayload = {
     model: config.model || 'gemini-2.5-flash',
     messages: [
       { role: 'system', content: CLIENT_SYSTEM_GENERATOR_PROMPT },
       { role: 'user', content: userMessage },
     ],
     temperature: 0.7,
+    max_tokens: 12288,
     stream: true,
   };
 
   const activeFetch = fetchImpl || fetch;
-  const response = await activeFetch(url, {
+  let response = await activeFetch(url, {
     method: 'POST',
     headers,
-    body: JSON.stringify(payload),
+    body: JSON.stringify({ ...basePayload, response_format: { type: 'json_object' } }),
     signal,
   });
+
+  if (!response.ok && response.status === 400) {
+    const errPreview = await response.clone().text().catch(() => '');
+    if (/response_format|json_object/i.test(errPreview)) {
+      response = await activeFetch(url, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(basePayload),
+        signal,
+      });
+    }
+  }
 
   if (!response.ok) {
     const errorData = await response.json().catch(() => ({}));

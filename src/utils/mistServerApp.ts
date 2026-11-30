@@ -1223,6 +1223,52 @@ export interface MistAppDeps {
   renderFetchImpl?: typeof fetch;
 }
 
+function isFirestoreDisabledError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err || '');
+  const code = (err as { code?: unknown })?.code;
+  const reason = (err as { reason?: unknown })?.reason;
+  return (
+    reason === 'SERVICE_DISABLED' ||
+    code === 7 ||
+    /SERVICE_DISABLED|firestore\.googleapis\.com.*disabled|PERMISSION_DENIED.*Firestore API/i.test(msg)
+  );
+}
+
+function createDevFirestoreFallbackStore(
+  primary: AdminDatabaseOperations,
+  fallback: InMemoryAdminStore,
+): AdminDatabaseOperations {
+  let fellBack = false;
+  return new Proxy(primary, {
+    get(target, prop) {
+      const initialTarget = fellBack ? fallback : target;
+      const value = Reflect.get(initialTarget, prop, initialTarget);
+      if (typeof value !== 'function') return value;
+      return async (...args: unknown[]) => {
+        const currentTarget = fellBack ? fallback : target;
+        const fn = Reflect.get(currentTarget, prop, currentTarget) as (
+          ...a: unknown[]
+        ) => Promise<unknown>;
+        try {
+          return await fn.apply(currentTarget, args);
+        } catch (err) {
+          if (!fellBack && isFirestoreDisabledError(err)) {
+            fellBack = true;
+            console.warn(
+              '[Mist Dev Store] Cloud Firestore API is disabled on this GCP project; falling back cleanly to local in-memory store for dev.',
+            );
+            const fallbackFn = Reflect.get(fallback, prop, fallback) as (
+              ...a: unknown[]
+            ) => Promise<unknown>;
+            return await fallbackFn.apply(fallback, args);
+          }
+          throw err;
+        }
+      };
+    },
+  });
+}
+
 function resolveAdminStore(depsStore?: AdminDatabaseOperations): AdminDatabaseOperations {
   if (depsStore) return depsStore;
   const isProd = process.env.NODE_ENV === 'production';
@@ -1231,7 +1277,8 @@ function resolveAdminStore(depsStore?: AdminDatabaseOperations): AdminDatabaseOp
     return new InMemoryAdminStore();
   }
   try {
-    return new FirestoreAdminStore();
+    const store = new FirestoreAdminStore();
+    return isProd ? store : createDevFirestoreFallbackStore(store, new InMemoryAdminStore());
   } catch (err) {
     if (isProd) {
       throw new Error(
@@ -3790,12 +3837,13 @@ ${filesSnapshot}`;
     aiRateLimiter,
     createBodySizeLimitMiddleware(BODY_LIMITS.AI_PROMPT, 'Inspect and polish request'),
     async (req: AuthenticatedRequest, res) => {
-      const { prompt, title, files, summary, providerConfig } = req.body as {
+      const { prompt, title, files, summary, providerConfig, stream } = req.body as {
         prompt?: string;
         title?: string;
         files?: ProjectFile[];
         summary?: string;
         providerConfig?: AiProviderConfig;
+        stream?: boolean;
       };
       let validatedProviderCfg: AiProviderConfig | undefined;
       try {
@@ -3810,6 +3858,19 @@ ${filesSnapshot}`;
         if (!res.writableEnded) abortController.abort();
       });
 
+      const wantsStream = Boolean(stream);
+      const sendEvent = (event: Record<string, unknown>) => {
+        if (wantsStream && !res.writableEnded) {
+          res.write(`data: ${JSON.stringify(event)}\n\n`);
+        }
+      };
+      if (wantsStream) {
+        res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+        res.setHeader('Cache-Control', 'no-cache, no-transform');
+        res.setHeader('Connection', 'keep-alive');
+        res.flushHeaders?.();
+      }
+
       try {
         const validatedFiles = validateProjectFilesPayload(files || [], { requireNonEmpty: true });
         const studioResult = await runStudioInspectAndPolish({
@@ -3819,8 +3880,12 @@ ${filesSnapshot}`;
           prompt: (prompt || 'Polish UI/UX and fix any runtime/layout errors').trim(),
           summary,
           signal: abortController.signal,
+          onPhase: wantsStream ? (phase) => sendEvent({ type: 'phase', phase }) : undefined,
+          onStudioSnapshot: wantsStream
+            ? (screenshotDataUrl) => sendEvent({ type: 'studio_preview', screenshotDataUrl })
+            : undefined,
         });
-        res.json({
+        const payload = {
           files: studioResult.files,
           verification: studioResult.verification,
           summary: studioResult.summary,
@@ -3835,9 +3900,22 @@ ${filesSnapshot}`;
                 inspectionMs: studioResult.inspection.inspectionMs,
               }
             : undefined,
-        });
+        };
+        if (wantsStream) {
+          sendEvent({ type: 'complete', result: payload });
+          res.end();
+        } else {
+          res.json(payload);
+        }
       } catch (err) {
-        sendSecurityErrorResponse(res, err, 400);
+        if (wantsStream) {
+          if (!res.writableEnded) {
+            sendEvent({ type: 'error', error: sanitizeErrorMessage(err) || 'Inspect and polish failed' });
+            res.end();
+          }
+        } else {
+          sendSecurityErrorResponse(res, err, 400);
+        }
       }
     },
   );

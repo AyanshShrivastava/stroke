@@ -241,7 +241,7 @@ export async function callByokCompletionRaw(params: ByokCompletionOptions): Prom
   let resp = await runRequest(maxTokens, jsonMode);
   if (!resp.ok && hasImageParts && (resp.status === 400 || resp.status === 404 || resp.status === 422)) {
     const peekText = redactSecrets(await resp.text());
-    if (/image|vision|multimodal|content|type|unsupported/i.test(peekText)) {
+    if (/image|vision|multimodal|media|content|type|endpoint|provider|unsupported/i.test(peekText)) {
       resp = await runRequest(maxTokens, jsonMode, stripImagesFromMessages(messages));
     } else {
       throw new ProviderHttpError(
@@ -703,16 +703,11 @@ export async function runByokToolLoop(params: {
     let resp = await sendTurn(stripImages);
     if (!resp.ok && !stripImages && messagesContainImages(history) && (resp.status === 400 || resp.status === 404 || resp.status === 422)) {
       const peekText = redactSecrets(await resp.text());
-      if (/image|vision|multimodal|content|type|unsupported/i.test(peekText)) {
+      if (/image|vision|multimodal|media|content|type|endpoint|provider|unsupported/i.test(peekText)) {
         stripImages = true;
         resp = await sendTurn(true);
-      } else if (/tool|function|choice|schema|unsupported/i.test(peekText)) {
-        return { toolsSupported: false, toolCallsExecuted, finalContent };
       } else {
-        throw new ProviderHttpError(
-          resp.status,
-          `${providerLabel} error (${resp.status}): ${peekText.slice(0, 350)}`,
-        );
+        return { toolsSupported: false, toolCallsExecuted, finalContent };
       }
     }
 
