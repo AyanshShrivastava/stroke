@@ -506,20 +506,10 @@ export async function inspectRenderedPreviewInBrowser(
     const metrics: PreviewDomMetrics =
       (evalRes?.result?.value as PreviewDomMetrics | undefined) || { ...DEFAULT_METRICS };
 
-    const shotRes = await cdp.send('Page.captureScreenshot', {
-      format: 'jpeg',
-      quality: 72,
-      fromSurface: true,
-    });
-    const screenshotDataUrl =
-      typeof shotRes?.data === 'string' && shotRes.data.length > 0
-        ? `data:image/jpeg;base64,${shotRes.data}`
-        : null;
-
-    // Sample rendered screenshot pixels (works identically for HTML, Canvas2D, and WebGL)
-    if (screenshotDataUrl) {
+    const sampleScreenshotStats = async (dataUrl: string | null): Promise<PreviewVisualStats | undefined> => {
+      if (!dataUrl) return undefined;
       try {
-        const visualEval = await cdp.send('Runtime.evaluate', {
+        const visualEval = await cdp?.send('Runtime.evaluate', {
           awaitPromise: true,
           returnByValue: true,
           expression: `new Promise((resolve) => {
@@ -557,15 +547,31 @@ export async function inspectRenderedPreviewInBrowser(
               } catch { resolve(null); }
             };
             img.onerror = () => resolve(null);
-            img.src = ${JSON.stringify(screenshotDataUrl)};
+            img.src = ${JSON.stringify(dataUrl)};
           })`,
         });
         if (visualEval?.result?.value && typeof visualEval.result.value === 'object') {
-          metrics.visualStats = visualEval.result.value as PreviewVisualStats;
+          return visualEval.result.value as PreviewVisualStats;
         }
       } catch {
         // Non-fatal pixel sampling failure
       }
+      return undefined;
+    };
+
+    const shotRes = await cdp.send('Page.captureScreenshot', {
+      format: 'jpeg',
+      quality: 72,
+      fromSurface: true,
+    });
+    let screenshotDataUrl: string | null =
+      typeof shotRes?.data === 'string' && shotRes.data.length > 0
+        ? `data:image/jpeg;base64,${shotRes.data}`
+        : null;
+
+    const initialVisualStats = await sampleScreenshotStats(screenshotDataUrl);
+    if (initialVisualStats) {
+      metrics.visualStats = initialVisualStats;
     }
 
     // Probe responsive mobile layout (390x844) without polluting desktop screenshot
@@ -594,7 +600,7 @@ export async function inspectRenderedPreviewInBrowser(
       // Non-fatal responsive probe failure
     }
 
-    // Probe primary interactive control click to catch click-triggered runtime crashes
+    // Probe primary interactive control click (prefer Play/Start/Enter buttons so we inspect active gameplay too!)
     const beforeClickRuntimeCount = runtimeErrors.length;
     const beforeClickConsoleCount = consoleErrors.length;
     const interactionErrors: string[] = [];
@@ -604,26 +610,42 @@ export async function inspectRenderedPreviewInBrowser(
         expression: `(() => {
           const root = document.getElementById('root') || document.body;
           if (!root) return null;
-          const btns = Array.from(root.querySelectorAll('button:not([disabled])'));
-          const visible = btns.find((b) => {
+          const btns = Array.from(root.querySelectorAll('button:not([disabled])')).filter((b) => {
             const r = b.getBoundingClientRect();
             const cs = window.getComputedStyle(b);
             return r.width >= 16 && r.height >= 16 && cs.visibility !== 'hidden' && cs.display !== 'none';
           });
-          if (!visible) return null;
-          const label = (visible.textContent || visible.getAttribute('aria-label') || 'button').trim().slice(0, 48);
-          visible.click();
-          return label;
+          if (btns.length === 0) return null;
+          const launchBtn = btns.find((b) => /play|start|enter|launch|deploy|begin|spawn|arena/i.test((b.textContent || b.getAttribute('aria-label') || '')));
+          const target = launchBtn || btns[0];
+          const label = (target.textContent || target.getAttribute('aria-label') || 'button').trim().slice(0, 48);
+          target.click();
+          return { label, isLaunch: Boolean(launchBtn) };
         })()`,
       });
-      if (typeof clickEval?.result?.value === 'string') {
-        metrics.clickedButtonLabel = clickEval.result.value;
-        await new Promise((r) => setTimeout(r, 180));
+      const clickedInfo = clickEval?.result?.value as { label?: string; isLaunch?: boolean } | null;
+      if (clickedInfo?.label) {
+        metrics.clickedButtonLabel = clickedInfo.label;
+        await new Promise((r) => setTimeout(r, clickedInfo.isLaunch ? 360 : 180));
         if (runtimeErrors.length > beforeClickRuntimeCount) {
           interactionErrors.push(...runtimeErrors.slice(beforeClickRuntimeCount));
         }
         if (consoleErrors.length > beforeClickConsoleCount) {
           interactionErrors.push(...consoleErrors.slice(beforeClickConsoleCount));
+        }
+        if (clickedInfo.isLaunch) {
+          const postClickShot = await cdp.send('Page.captureScreenshot', {
+            format: 'jpeg',
+            quality: 72,
+            fromSurface: true,
+          });
+          if (typeof postClickShot?.data === 'string' && postClickShot.data.length > 0) {
+            screenshotDataUrl = `data:image/jpeg;base64,${postClickShot.data}`;
+            const postStats = await sampleScreenshotStats(screenshotDataUrl);
+            if (postStats) {
+              metrics.visualStats = postStats;
+            }
+          }
         }
       }
     } catch {

@@ -1177,3 +1177,133 @@ export default function App() {
     await new Promise<void>((resolve, reject) => server.close((err) => (err ? reject(err) : resolve())));
   }
 });
+
+test('Studio architectural guard catches flat OrthographicCamera 2D-box shooter even with bright mock stats', async () => {
+  let sawArchDefect = false;
+
+  const app = createMistApp({
+    skipDnsLookup: true,
+    verifyAuthHeader: async () => ({
+      userId: 'user_arch',
+      uid: 'user_arch',
+      email: 'arch@example.com',
+      emailVerified: true,
+      idToken: 'tok_a',
+    }),
+    inspectPreviewImpl: async () => ({
+      available: true,
+      screenshotDataUrl: 'data:image/jpeg;base64,BRIGHT_2D_BOX_SHOT',
+      runtimeErrors: [],
+      consoleErrors: [],
+      interactionErrors: [],
+      domMetrics: {
+        rootTextLen: 35,
+        elementCount: 9,
+        canvasCount: 1,
+        hasSizedCanvas: true,
+        brokenImages: 0,
+        horizontalOverflowPx: 0,
+        mobileOverflowPx: 0,
+        interactiveCount: 1,
+        errorBannerText: '',
+        visualStats: {
+          meanLuminance: 60,
+          nearBlackRatio: 0.55,
+          dominantBucketRatio: 0.55,
+          colorVarietyCount: 18,
+        },
+      },
+      inspectionMs: 220,
+    }),
+    aiFetchImpl: (async (_url, init) => {
+      const bodyStr = String(init?.body || '');
+      if (
+        bodyStr.includes('ARCHITECTURAL 3D DEFECT') &&
+        bodyStr.includes('OrthographicCamera')
+      ) {
+        sawArchDefect = true;
+      }
+      return new Response(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  summary: 'Rebuilt flat 2D orthographic toy into PerspectiveCamera sunlit 3D arena with weapons and HUD.',
+                  files: [
+                    {
+                      path: 'src/game/mapBuilder.ts',
+                      language: 'ts',
+                      content: 'export function buildArena() { return { colliders: [] }; }',
+                    },
+                    {
+                      path: 'src/App.tsx',
+                      language: 'tsx',
+                      content: `import React from 'react';
+import { buildArena } from './game/mapBuilder';
+export default function App() {
+  buildArena();
+  return <div className="min-h-screen bg-sky-800 text-white"><canvas className="w-full h-full" /></div>;
+}`,
+                    },
+                  ],
+                }),
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }) as typeof fetch,
+  });
+
+  const server = http.createServer(app);
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+  const addr = server.address() as AddressInfo;
+
+  try {
+    const resp = await fetch(`http://127.0.0.1:${addr.port}/api/ai/inspect-and-polish`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: 'Bearer mock-token',
+      },
+      body: JSON.stringify({
+        prompt: 'build me a basic three.js shooter',
+        title: 'Neon Pulse',
+        files: [
+          {
+            id: 'f1',
+            path: 'src/App.tsx',
+            language: 'tsx',
+            content:
+              'import React, { useEffect } from "react"; import * as THREE from "three"; export default function App() { useEffect(() => { const cam = new THREE.OrthographicCamera(-10, 10, 10, -10, 0.1, 100); console.log(cam); }, []); return <div>NEON PULSE Score: 700<canvas className="w-full h-full" /></div>; }',
+          },
+          {
+            id: 'f2',
+            path: 'src/index.css',
+            language: 'css',
+            content: '@import "tailwindcss";\n',
+          },
+        ],
+        providerConfig: {
+          provider: 'custom',
+          name: 'OpenRouter',
+          baseUrl: 'https://openrouter.ai/api/v1',
+          model: 'openrouter/free',
+          apiKey: 'sk-or-arch',
+        },
+      }),
+    });
+    assert.equal(resp.status, 200);
+    const json = (await resp.json()) as {
+      studioPolished?: boolean;
+      files: Array<{ path: string; content: string }>;
+    };
+    assert.equal(sawArchDefect, true);
+    assert.equal(json.studioPolished, true);
+    assert.ok(json.files.some((f) => f.path === 'src/game/mapBuilder.ts'));
+  } finally {
+    await new Promise<void>((resolve, reject) => server.close((err) => (err ? reject(err) : resolve())));
+  }
+});

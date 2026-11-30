@@ -1121,6 +1121,30 @@ function detectStreamedPaths(accumulatedText: string): string[] {
   return paths;
 }
 
+export function buildDomainBlueprintDirective(prompt: string): string {
+  const p = (prompt || '').toLowerCase();
+  const wants3d =
+    /\b(3d|three\.?js|webgl|fps|first[- ]person|third[- ]person|open[- ]world|flight|racing|arena)\b/.test(p) ||
+    (/\bshooter\b/.test(p) && !/\b2d\b/.test(p));
+
+  if (wants3d) {
+    return `
+
+MANDATORY 3D WORLD & STYLIZED GAME ARCHITECTURE (GOOGLE AI STUDIO QUALITY BAR):
+- Split your project cleanly into dedicated modules instead of cramming everything into 1-2 files:
+  1. src/game/textures.ts — Procedural CanvasTexture generators (vibrant grass terrain, asphalt road with double-yellow & dashed markings, concrete curb/sidewalk, building facade with windows, crate/metal panels, sky gradient) — zero external 404 image URLs.
+  2. src/game/mapBuilder.ts — Enriched stylized low-poly 3D arena world: sunlit sky dome + matching THREE.FogExp2, PMREM RoomEnvironment PBR reflections, warm shadow-casting sun DirectionalLight + cool HemisphereLight bounce fill, terrain + surrounding horizon hills/mountains, central paved avenue + sidewalks, multi-story cover buildings with roofs/trims, low-poly stylized vehicles (cars/vans with wheels & windshields), streetlamps, crates/barriers, trees, AND exported AABB colliders for solid movement collisions.
+  3. src/game/weapons.ts — Articulated first-person weapon viewmodels (THREE.Group attached to PerspectiveCamera: e.g. Pulse Carbine, Rail Rifle, Scattergun, Frag/Rocket) with arm sleeve, optic sight housing, energy barrel trim, recoil animation, ADS right-click zoom, weapon switching (keys 1-4 + clickable bar), muzzle flash light + mesh, laser/bullet tracers, and impact spark particles.
+  4. src/game/enemies.ts — Multi-part articulated 3D enemy bot rigs (legs, torso, arms, glowing visor head, floating health bar) with patrol/strafe/chase AI, collider avoidance, hit flash, and continuous waves/respawns.
+  5. src/game/audio.ts — Web Audio synthesizer (distinct gunfire, rail zap, hitmarker ping, reload click, footstep/dash, damage thud).
+  6. src/components/GameHUD.tsx — Clean tactical esports HUD overlay (Top-left Clock, Kills, HP/Shield pill; Top-right Audio toggle, 1P/3P Camera toggle, Weapon Ammo pill, compact Killfeed; Center precision Crosshair + Hitmarker; Bottom 4-weapon bar + mobile virtual thumbstick & Shoot/Aim/Dash/Jump/Reload buttons).
+  7. src/App.tsx — PerspectiveCamera WebGL renderer loop inside useEffect with clamped dt, WASD movement, PointerLock + automatic click-drag/pointer-move fallback so camera look ALWAYS works inside sandboxed iframes, Space jump, Shift dash/sprint, R reload, plus atmospheric title/pause overlay.
+- STRICTLY FORBIDDEN: Never build a 2D flat top-down black-void Orthographic game when building a 3D shooter/world.`;
+  }
+
+  return '';
+}
+
 export function buildGenerateUserPrompt(
   prompt: string,
   enableAppAi: boolean,
@@ -1130,13 +1154,14 @@ export function buildGenerateUserPrompt(
     ? '\n- Interactive App AI Runtime is requested/enabled: wire real fetch(\'/api/app-ai\', { method: \'POST\', headers: { \'Content-Type\': \'application/json\' }, body: JSON.stringify({ prompt, messages, systemInstruction }) }) calls directly in the generated UI with real loading & error states.'
     : '\n- Do NOT include AI chatbots, "Ask AI" sidebars, or /api/app-ai calls — build a clean, self-contained application tailored purely to the user request.';
   const activeKeyNote = buildActiveKeyDirective(config);
+  const domainDirective = buildDomainBlueprintDirective(prompt);
 
   return `Build a complete, high-craft React + TypeScript + Tailwind CSS web app (or Three.js / Canvas game) for this request:
-"${prompt.trim()}"${aiCapabilityDirective}${activeKeyNote}
+"${prompt.trim()}"${aiCapabilityDirective}${activeKeyNote}${domainDirective}
 
 CRITICAL OUTPUT RULES:
 - "src/App.tsx" MUST be the VERY FIRST file in the "files" array and MUST default-export App (export default function App()).
-- Split non-trivial apps and 3D games cleanly into 3 to 8 focused modules (e.g. worldBuilder.ts, weapons.ts, enemies.ts, sound.ts, HUD.tsx, App.tsx), verify all relative imports match returned files cleanly, and complete EVERY component and handler without placeholders or truncation.
+- Split non-trivial apps and 3D games cleanly into 3 to 8 focused modules (e.g. src/game/textures.ts, src/game/mapBuilder.ts, src/game/weapons.ts, src/game/enemies.ts, src/game/audio.ts, src/components/GameHUD.tsx, src/App.tsx), verify all relative imports match returned files cleanly, and complete EVERY component and handler without placeholders or truncation.
 - Also include "src/index.css" starting with @import "tailwindcss";.
 - Respond strictly with valid JSON matching this shape:
 {
@@ -1617,7 +1642,48 @@ Return ONLY valid JSON: { "summary": "Brief description of fix", "files": [{ "pa
     },
   ];
 
-  function collectBrowserIssues(inspection: PreviewInspectionResult): string[] {
+  function detectShallow3dOrToyCode(files: ProjectFile[], prompt: string): string | null {
+    const p = (prompt || '').toLowerCase();
+    const wants3d =
+      (/\b(3d|three\.?js|webgl|fps|first[- ]person|third[- ]person|open[- ]world|flight|racing|arena)\b/.test(p) ||
+        /\bshooter\b/.test(p)) &&
+      !/\b2d\b/.test(p);
+    if (!wants3d || files.length === 0) return null;
+
+    const codeFiles = files.filter((f) => /\.(tsx|ts|jsx|js)$/i.test(f.path));
+    const joined = codeFiles.map((f) => f.content).join('\n');
+    const usesPerspective = /PerspectiveCamera/.test(joined);
+    const usesOrthographic = /OrthographicCamera/.test(joined) && !usesPerspective;
+    const hasRichLighting =
+      (/DirectionalLight/.test(joined) && /HemisphereLight|AmbientLight/.test(joined)) ||
+      /RoomEnvironment/.test(joined);
+    const hasTexturesOrWorldDepth = /CanvasTexture|Fog|FogExp2|shadowMap|THREE\.Group/.test(joined);
+    const totalChars = joined.length;
+
+    const reasons: string[] = [];
+    if (usesOrthographic) {
+      reasons.push('uses OrthographicCamera (flat 2D top-down view) instead of 3D PerspectiveCamera');
+    } else if (!usesPerspective) {
+      reasons.push('lacks THREE.PerspectiveCamera 3D depth');
+    }
+    if (!hasRichLighting) {
+      reasons.push('lacks sunlit DirectionalLight + HemisphereLight / RoomEnvironment lighting');
+    }
+    if (!hasTexturesOrWorldDepth) {
+      reasons.push('lacks procedural CanvasTexture materials, Fog atmosphere, or multi-part THREE.Group geometry');
+    }
+    if (totalChars < 4500 && codeFiles.length < 3) {
+      reasons.push(`only ${codeFiles.length} file(s) / ${totalChars} chars total — minimal flat sketch instead of modular 3D world`);
+    }
+
+    if (reasons.length === 0) return null;
+    return `ARCHITECTURAL 3D DEFECT: Generated 3D experience looks like a flat/minimal 2D toy (${reasons.join('; ')}). Rebuild into an authentic Google AI Studio-level stylized low-poly 3D PerspectiveCamera world across modular files (src/game/textures.ts, src/game/mapBuilder.ts, src/game/weapons.ts, src/game/enemies.ts, src/game/audio.ts, src/components/GameHUD.tsx, src/App.tsx) with sky dome + exponential fog, lit CanvasTexture road/grass/houses/vehicles/cover/trees, articulated first-person weapon viewmodels + recoil/tracers, multi-part 3D bots, desktop WASD+Mouse+drag-look fallback, mobile touch controls, and tactical HUD.`;
+  }
+
+  function collectBrowserIssues(
+    inspection: PreviewInspectionResult,
+    context?: { files?: ProjectFile[]; prompt?: string },
+  ): string[] {
     const dom = inspection.domMetrics;
     const issues: string[] = [];
     if (inspection.runtimeErrors.length > 0) {
@@ -1651,7 +1717,7 @@ Return ONLY valid JSON: { "summary": "Brief description of fix", "files": [{ "pa
     }
     if (dom?.visualStats) {
       const vs = dom.visualStats;
-      if (dom.canvasCount > 0 && (vs.nearBlackRatio > 0.86 || vs.dominantBucketRatio > 0.90) && vs.colorVarietyCount < 16) {
+      if (dom.canvasCount > 0 && (vs.nearBlackRatio > 0.72 || vs.dominantBucketRatio > 0.85) && vs.colorVarietyCount < 16) {
         issues.push(
           `VISUAL SCENE DEFECT: Rendered canvas viewport is ${Math.round(vs.nearBlackRatio * 100)}% near-black / ${Math.round(vs.dominantBucketRatio * 100)}% uniform void (colorVariety=${vs.colorVarietyCount}, meanLuminance=${vs.meanLuminance}). Do NOT render flat cubes or dots on an empty black background: upgrade immediately with PerspectiveCamera depth, sky/atmosphere dome + fog, lit procedural CanvasTexture terrain/architecture, multi-part 3D models/weapon viewmodels, particle FX, and a full tactical HUD!`,
         );
@@ -1659,6 +1725,12 @@ Return ONLY valid JSON: { "summary": "Brief description of fix", "files": [{ "pa
         issues.push(
           `VISUAL RENDER DEFECT: Viewport is ${Math.round(vs.dominantBucketRatio * 100)}% uniform single color (colorVariety=${vs.colorVarietyCount}). Ensure rich visible UI, contrast, and rendered content.`,
         );
+      }
+    }
+    if (context?.files && context?.prompt) {
+      const archIssue = detectShallow3dOrToyCode(context.files, context.prompt);
+      if (archIssue) {
+        issues.push(archIssue);
       }
     }
     return issues;
@@ -1737,7 +1809,10 @@ Return ONLY valid JSON: { "summary": "Brief description of fix", "files": [{ "pa
         if (inspect.screenshotDataUrl) {
           params.onStudioSnapshot?.(inspect.screenshotDataUrl);
         }
-        const issues = collectBrowserIssues(inspect);
+        const issues = collectBrowserIssues(inspect, {
+          files: workingFiles,
+          prompt: params.instruction,
+        });
         if (issues.length > 0 && !params.signal?.aborted) {
           const studioFix = await runStudioInspectAndPolish({
             files: workingFiles,
@@ -1995,7 +2070,7 @@ Return JSON: { "content": "..." }`;
       };
     }
 
-    let issues = collectBrowserIssues(inspection);
+    let issues = collectBrowserIssues(inspection, { files: currentFiles, prompt: params.prompt });
     if (!inspection.available && issues.length === 0) {
       return {
         files: currentFiles,
@@ -2015,7 +2090,7 @@ Return JSON: { "content": "..." }`;
     const formatCritiquePrompt = (curFiles: ProjectFile[], curInspect: PreviewInspectionResult, curIssues: string[]) => {
       const dom = curInspect.domMetrics;
       const filesSnapshot = curFiles
-        .map((f) => `--- ${f.path} ---\n${f.content.slice(0, 6000)}`)
+        .map((f) => `--- ${f.path} ---\n${f.content.slice(0, 14000)}`)
         .join('\n\n');
       const telemetryLines = dom
         ? `DOM, Pixel & Runtime Telemetry (1280x800 + 390x844 mobile check): visibleText=${dom.rootTextLen} chars, domNodes=${dom.elementCount}, canvases=${dom.canvasCount} (sized=${dom.hasSizedCanvas}), interactiveControls=${dom.interactiveCount}, clickedButton="${dom.clickedButtonLabel || 'none'}", desktopOverflow=${dom.horizontalOverflowPx}px, mobileOverflow=${dom.mobileOverflowPx ?? 0}px, brokenImages=${dom.brokenImages}${dom.visualStats ? `, meanLuminance=${dom.visualStats.meanLuminance}/255, nearBlack=${Math.round(dom.visualStats.nearBlackRatio * 100)}%, colorVariety=${dom.visualStats.colorVarietyCount}` : ''}.`
@@ -2085,7 +2160,7 @@ ${filesSnapshot}`;
         config: params.config,
         messages: toolHistory,
         tools: STUDIO_TOOLS,
-        maxSteps: 8,
+        maxSteps: 10,
         maxTokens: 16384,
         signal: params.signal,
         fetchImpl: aiFetchImpl,
@@ -2133,7 +2208,7 @@ ${filesSnapshot}`;
             if (nextInspect.screenshotDataUrl) {
               params.onStudioSnapshot?.(nextInspect.screenshotDataUrl);
             }
-            issues = collectBrowserIssues(nextInspect);
+            issues = collectBrowserIssues(nextInspect, { files: workingFiles, prompt: params.prompt });
             return {
               result: {
                 ok: issues.length === 0,
@@ -2211,7 +2286,7 @@ ${filesSnapshot}`;
               },
             ],
             jsonMode: true,
-            maxTokens: 12288,
+            maxTokens: 16384,
             signal: params.signal,
             fetchImpl: aiFetchImpl,
             skipDnsLookup,
@@ -2269,7 +2344,7 @@ ${filesSnapshot}`;
         if (inspection.screenshotDataUrl) {
           params.onStudioSnapshot?.(inspection.screenshotDataUrl);
         }
-        issues = collectBrowserIssues(inspection);
+        issues = collectBrowserIssues(inspection, { files: currentFiles, prompt: params.prompt });
         const hasFatalBrowserError =
           inspection.runtimeErrors.length > 0 ||
           inspection.consoleErrors.length > 0 ||
@@ -3431,7 +3506,7 @@ ${filesSnapshot}`;
           config: params.config,
           messages,
           jsonMode: true,
-          maxTokens: 12288,
+          maxTokens: 16384,
           signal: params.signal,
           fetchImpl: aiFetchImpl,
           skipDnsLookup,
@@ -3442,7 +3517,7 @@ ${filesSnapshot}`;
         config: params.config,
         messages,
         jsonMode: true,
-        maxTokens: 12288,
+        maxTokens: 16384,
         signal: params.signal,
         fetchImpl: aiFetchImpl,
         skipDnsLookup,
