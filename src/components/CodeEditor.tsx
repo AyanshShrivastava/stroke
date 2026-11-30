@@ -103,6 +103,20 @@ export default function CodeEditor({
           spellCheck={false}
           value={activeFile.content}
           onChange={(e) => onChangeFileContent(activeFile.path, e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Tab') {
+              e.preventDefault();
+              const target = e.currentTarget;
+              const start = target.selectionStart;
+              const end = target.selectionEnd;
+              const updated =
+                activeFile.content.slice(0, start) + '  ' + activeFile.content.slice(end);
+              onChangeFileContent(activeFile.path, updated);
+              window.requestAnimationFrame(() => {
+                target.selectionStart = target.selectionEnd = start + 2;
+              });
+            }
+          }}
           className="flex-1 resize-none bg-transparent p-4 pb-16 font-mono text-xs leading-6 text-zinc-100 focus:outline-none whitespace-pre overflow-x-auto"
         />
       </div>

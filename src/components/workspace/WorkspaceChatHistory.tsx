@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
 import { motion } from 'motion/react';
 import type { AiStreamProgress, MistProject } from '../../types/mist';
 import SearchSourcesCard from '../SearchSourcesCard';
@@ -10,6 +10,7 @@ interface WorkspaceChatHistoryProps {
   streamProgress: AiStreamProgress | null;
   refineElapsed: number;
   onCancelRefine: () => void;
+  onOpenFile?: (filePath: string) => void;
 }
 
 export default function WorkspaceChatHistory({
@@ -18,7 +19,14 @@ export default function WorkspaceChatHistory({
   streamProgress,
   refineElapsed,
   onCancelRefine,
+  onOpenFile,
 }: WorkspaceChatHistoryProps) {
+  const bottomRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    bottomRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+  }, [project.chatHistory.length, isRefining]);
+
   return (
     <div className="flex-1 overflow-y-auto p-4 space-y-3 mist-scrollbar">
       {project.chatHistory.map((msg) => (
@@ -41,9 +49,25 @@ export default function WorkspaceChatHistory({
             <SearchSourcesCard outcome={msg.searchOutcome} compact />
           )}
           {msg.changedFiles && msg.changedFiles.length > 0 && (
-            <p className="mt-2 font-mono text-[11px] text-(--mist-c2)">
-              Updated: {msg.changedFiles.join(', ')}
-            </p>
+            <div className="mt-2 flex flex-wrap items-center gap-1 font-mono text-[10px]">
+              <span className="text-zinc-400 mr-0.5">Updated:</span>
+              {msg.changedFiles.map((filePath) =>
+                onOpenFile ? (
+                  <button
+                    key={filePath}
+                    type="button"
+                    onClick={() => onOpenFile(filePath)}
+                    className="rounded border border-blue-200 bg-blue-50/70 px-1.5 py-0.5 text-(--mist-c2) hover:bg-blue-100 dark:border-blue-900/50 dark:bg-blue-950/40 dark:hover:bg-blue-900/60 transition-colors cursor-pointer"
+                  >
+                    {filePath}
+                  </button>
+                ) : (
+                  <span key={filePath} className="text-(--mist-c2)">
+                    {filePath}
+                  </span>
+                ),
+              )}
+            </div>
           )}
         </motion.div>
       ))}
@@ -55,6 +79,7 @@ export default function WorkspaceChatHistory({
           onCancelRefine={onCancelRefine}
         />
       )}
+      <div ref={bottomRef} />
     </div>
   );
 }

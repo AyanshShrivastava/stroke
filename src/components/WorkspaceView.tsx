@@ -6,6 +6,7 @@ import {
   Copy,
   Cpu,
   Download,
+  ExternalLink,
   Eye,
   Loader2,
   MessageSquare,
@@ -14,6 +15,7 @@ import {
   RefreshCw,
   Settings,
   SlidersHorizontal,
+  Undo2,
   User as UserIcon,
   X,
 } from 'lucide-react';
@@ -72,6 +74,8 @@ interface WorkspaceViewProps {
   onOpenSettings: () => void;
   onOpenAccount: () => void;
   onOpenMistCode?: () => void;
+  canUndo?: boolean;
+  onUndoLastChange?: () => void;
 }
 
 const REFINEMENT_SUGGESTIONS = [
@@ -113,6 +117,8 @@ export default function WorkspaceView({
   onOpenSettings,
   onOpenAccount,
   onOpenMistCode,
+  canUndo = false,
+  onUndoLastChange,
 }: WorkspaceViewProps) {
   const [viewMode, setViewMode] = useState<WorkspaceViewMode>(defaultViewMode);
   const [viewport, setViewport] = useState<ViewportSize>(defaultViewport);
@@ -145,6 +151,7 @@ export default function WorkspaceView({
   const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
   const [mobileInspectorOpen, setMobileInspectorOpen] = useState(false);
   const [refineElapsed, setRefineElapsed] = useState(0);
+  const [runtimeError, setRuntimeError] = useState<{ message: string; stack?: string } | null>(null);
 
   const hasAppAi = Boolean(
     project.appAiEnabled ||
@@ -176,6 +183,42 @@ export default function WorkspaceView({
     const timer = window.setInterval(update, 1000);
     return () => window.clearInterval(timer);
   }, [isRefining, streamProgress]);
+
+  useEffect(() => {
+    setRuntimeError(null);
+  }, [bundledHtml]);
+
+  useEffect(() => {
+    const handleMessage = (event: MessageEvent) => {
+      if (!iframeRef.current || event.source !== iframeRef.current.contentWindow) return;
+      const data = event.data as { type?: string; message?: string; stack?: string } | null;
+      if (data && data.type === 'MIST_PREVIEW_RUNTIME_ERROR' && typeof data.message === 'string') {
+        setRuntimeError({ message: data.message, stack: data.stack });
+      }
+    };
+    window.addEventListener('message', handleMessage);
+    return () => window.removeEventListener('message', handleMessage);
+  }, [iframeRef]);
+
+  const activeErrorPrompt = bundleError
+    ? `Fix this build error without using unavailable external npm packages:\n${bundleError}`
+    : runtimeError
+      ? `Fix this runtime error in the app:\n${runtimeError.message}${runtimeError.stack ? `\n\nStack:\n${runtimeError.stack.slice(0, 500)}` : ''}`
+      : null;
+
+  const activeErrorLabel = bundleError
+    ? 'Build error'
+    : runtimeError
+      ? `Runtime: ${runtimeError.message}`
+      : null;
+
+  const handleOpenPreviewTab = () => {
+    if (!bundledHtml) return;
+    const blob = new Blob([bundledHtml], { type: 'text/html;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    window.open(url, '_blank', 'noopener,noreferrer');
+    window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  };
 
   useEffect(() => {
     if (!project.files.some((f) => f.path === activeFilePath)) {
@@ -284,6 +327,15 @@ export default function WorkspaceView({
               onOpenSettings={onOpenSettings}
               onCancelRefine={onCancelRefine}
               onSubmitRefine={handleRefineSubmit}
+              onOpenFile={(filePath) => {
+                setActiveFilePath(filePath);
+                if (viewMode === 'preview' || viewMode === 'visual') {
+                  setViewMode('code');
+                }
+                if (typeof window !== 'undefined' && window.innerWidth < 1024) {
+                  setActivePane('preview');
+                }
+              }}
             />
           ) : (
             <WorkspaceFileDrawer
@@ -360,18 +412,24 @@ export default function WorkspaceView({
                   <span>Inspector</span>
                 </button>
               )}
-              {bundleError && (
+              {activeErrorPrompt && (
                 <button
                   type="button"
                   disabled={isRefining}
-                  onClick={() =>
-                    onRefineWithAi(
-                      `Fix this build error without using unavailable external npm packages:\n${bundleError}`,
-                    )
-                  }
+                  onClick={() => onRefineWithAi(activeErrorPrompt)}
                   className="inline-flex h-7 items-center gap-1 rounded-md border border-red-300 bg-red-50 px-2 text-xs font-medium text-red-700 hover:bg-red-100 disabled:opacity-50 dark:border-red-900/60 dark:bg-red-950/50 dark:text-red-300 whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <span>{isRefining ? 'Fixing...' : 'Fix with AI'}</span>
+                </button>
+              )}
+              {canUndo && onUndoLastChange && (
+                <button
+                  type="button"
+                  onClick={onUndoLastChange}
+                  aria-label="Undo last change"
+                  className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300 cursor-pointer"
+                >
+                  <Undo2 className="h-3.5 w-3.5" aria-hidden="true" />
                 </button>
               )}
               {viewMode !== 'code' && (
@@ -407,16 +465,48 @@ export default function WorkspaceView({
                 />
               </div>
               <div className="flex flex-col min-h-0 bg-zinc-100 p-3 pb-16 dark:bg-zinc-950">
-                <div className="flex items-center justify-between pb-2 text-xs text-zinc-500">
-                  <span>Live Preview</span>
-                  <button
-                    type="button"
-                    onClick={onRebundle}
-                    className="inline-flex items-center gap-1 hover:text-zinc-900 dark:hover:text-white cursor-pointer"
-                  >
-                    <RefreshCw className={`h-3 w-3 ${isBundling ? 'animate-spin' : ''}`} aria-hidden="true" />
-                    <span>Refresh</span>
-                  </button>
+                <div className="flex items-center justify-between gap-2 pb-2 text-xs text-zinc-500">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="shrink-0">Live Preview</span>
+                    {activeErrorPrompt && activeErrorLabel && (
+                      <>
+                        <span
+                          title={runtimeError?.message || bundleError || undefined}
+                          className="truncate max-w-[180px] text-red-600 dark:text-red-400 font-medium"
+                        >
+                          {activeErrorLabel}
+                        </span>
+                        <button
+                          type="button"
+                          disabled={isRefining}
+                          onClick={() => onRefineWithAi(activeErrorPrompt)}
+                          className="inline-flex items-center gap-1 rounded border border-red-300 bg-red-50 px-1.5 py-0.5 text-[11px] font-medium text-red-700 hover:bg-red-100 disabled:opacity-50 dark:border-red-900/60 dark:bg-red-950/50 dark:text-red-300 whitespace-nowrap cursor-pointer"
+                        >
+                          <span>{isRefining ? 'Fixing...' : 'Fix with AI'}</span>
+                        </button>
+                      </>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {canUndo && onUndoLastChange && (
+                      <button
+                        type="button"
+                        onClick={onUndoLastChange}
+                        className="inline-flex items-center gap-1 hover:text-zinc-900 dark:hover:text-white cursor-pointer"
+                      >
+                        <Undo2 className="h-3 w-3" aria-hidden="true" />
+                        <span>Undo</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={onRebundle}
+                      className="inline-flex items-center gap-1 hover:text-zinc-900 dark:hover:text-white cursor-pointer"
+                    >
+                      <RefreshCw className={`h-3 w-3 ${isBundling ? 'animate-spin' : ''}`} aria-hidden="true" />
+                      <span>Refresh</span>
+                    </button>
+                  </div>
                 </div>
                 <div className="flex-1 overflow-hidden rounded-lg border border-zinc-200 bg-white shadow-sm dark:border-zinc-800">
                   <iframe
@@ -440,26 +530,32 @@ export default function WorkspaceView({
                       ? 'Visual Editor active — click any element to edit'
                       : `Live Preview · ${viewport}`}
                   </span>
-                  {bundleError && (
+                  {activeErrorPrompt && activeErrorLabel && (
                     <div className="flex items-center gap-2 min-w-0">
                       <span
-                        title={bundleError}
+                        title={runtimeError?.message || bundleError || undefined}
                         className="truncate max-w-xs text-red-600 dark:text-red-400 font-medium"
                       >
-                        Build error
+                        {activeErrorLabel}
                       </span>
                       <button
                         type="button"
                         disabled={isRefining}
-                        onClick={() =>
-                          onRefineWithAi(
-                            `Fix this build error without using unavailable external npm packages:\n${bundleError}`,
-                          )
-                        }
+                        onClick={() => onRefineWithAi(activeErrorPrompt)}
                         className="inline-flex items-center gap-1 rounded border border-red-300 bg-red-50 px-2 py-0.5 text-[11px] font-medium text-red-700 hover:bg-red-100 disabled:opacity-50 dark:border-red-900/60 dark:bg-red-950/50 dark:text-red-300 whitespace-nowrap shrink-0 cursor-pointer"
                       >
                         <span>{isRefining ? 'Fixing...' : 'Fix with AI'}</span>
                       </button>
+                      {!bundleError && runtimeError && (
+                        <button
+                          type="button"
+                          onClick={() => setRuntimeError(null)}
+                          aria-label="Dismiss runtime error"
+                          className="rounded p-0.5 text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 cursor-pointer"
+                        >
+                          <X className="h-3 w-3" aria-hidden="true" />
+                        </button>
+                      )}
                     </div>
                   )}
                 </div>
@@ -477,6 +573,28 @@ export default function WorkspaceView({
                     >
                       <Check className="h-3 w-3" aria-hidden="true" />
                       <span>Exported ({project.publishedSlug}.zip)</span>
+                    </button>
+                  )}
+                  {canUndo && onUndoLastChange && (
+                    <button
+                      type="button"
+                      onClick={onUndoLastChange}
+                      aria-label="Undo last project change"
+                      className="inline-flex items-center gap-1 rounded border border-zinc-200 bg-white px-2.5 py-1 text-xs font-medium text-zinc-700 hover:bg-zinc-50 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300 cursor-pointer"
+                    >
+                      <Undo2 className="h-3 w-3" aria-hidden="true" />
+                      <span>Undo</span>
+                    </button>
+                  )}
+                  {bundledHtml && (
+                    <button
+                      type="button"
+                      onClick={handleOpenPreviewTab}
+                      aria-label="Open preview in new tab"
+                      className="inline-flex items-center gap-1 rounded border border-zinc-200 bg-white px-2.5 py-1 text-xs font-medium text-zinc-700 hover:bg-zinc-50 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300 cursor-pointer"
+                    >
+                      <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                      <span className="hidden sm:inline">Open Tab</span>
                     </button>
                   )}
                   <button

@@ -520,3 +520,42 @@ export function Scene() {
     await new Promise<void>((resolve, reject) => server.close((err) => (err ? reject(err) : resolve())));
   }
 });
+
+test('bundleProjectToHtml forwards runtime preview errors in workspace mode and omits them in standalone export', async () => {
+  const { bundleProjectToHtml } = await import('./mistServerApp');
+  const files: ProjectFile[] = [
+    {
+      id: 'f_app',
+      path: 'src/App.tsx',
+      language: 'tsx',
+      content: `import React from 'react';
+export default function App() { return <div>Hello Mist</div>; }`,
+    },
+    {
+      id: 'f_css',
+      path: 'src/index.css',
+      language: 'css',
+      content: '@import "tailwindcss";\n',
+    },
+  ];
+
+  const inspectorBundle = await bundleProjectToHtml({
+    files,
+    title: 'Preview Runtime Test',
+    includeInspector: true,
+    standaloneExport: false,
+  });
+  assert.equal(inspectorBundle.bundleError, undefined);
+  assert.ok(inspectorBundle.html.includes('MIST_PREVIEW_RUNTIME_ERROR'));
+  assert.ok(inspectorBundle.html.includes('var forwardRuntimeErrors = true'));
+
+  const standaloneBundle = await bundleProjectToHtml({
+    files,
+    title: 'Standalone Export Test',
+    includeInspector: true,
+    standaloneExport: true,
+  });
+  assert.equal(standaloneBundle.bundleError, undefined);
+  assert.equal(standaloneBundle.html.includes('MIST_PREVIEW_RUNTIME_ERROR'), false);
+  assert.equal(standaloneBundle.html.includes('var forwardRuntimeErrors = true'), false);
+});

@@ -31,6 +31,7 @@ interface WorkspaceChatDrawerProps {
   onOpenSettings: () => void;
   onCancelRefine: () => void;
   onSubmitRefine: (e: React.FormEvent) => void;
+  onOpenFile?: (filePath: string) => void;
 }
 
 export default function WorkspaceChatDrawer({
@@ -54,6 +55,7 @@ export default function WorkspaceChatDrawer({
   onOpenSettings,
   onCancelRefine,
   onSubmitRefine,
+  onOpenFile,
 }: WorkspaceChatDrawerProps) {
   return (
     <div className="flex flex-1 flex-col min-h-0">
@@ -63,6 +65,7 @@ export default function WorkspaceChatDrawer({
         streamProgress={streamProgress}
         refineElapsed={refineElapsed}
         onCancelRefine={onCancelRefine}
+        onOpenFile={onOpenFile}
       />
 
       {modelIncident && (

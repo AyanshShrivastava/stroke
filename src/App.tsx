@@ -335,6 +335,18 @@ export default function App() {
   const bundleTimerRef = useRef<number | null>(null);
   const bundleAbortRef = useRef<AbortController | null>(null);
   const bundleSeqRef = useRef(0);
+  const [undoStacks, setUndoStacks] = useState<Record<string, ProjectFile[][]>>({});
+
+  const pushUndoSnapshot = useCallback((projectId: string, files: ProjectFile[]) => {
+    const snapshot = files.map((f) => ({ ...f }));
+    setUndoStacks((prev) => {
+      const existing = prev[projectId] || [];
+      return {
+        ...prev,
+        [projectId]: [...existing.slice(-14), snapshot],
+      };
+    });
+  }, []);
   const cloudSaveTimerRef = useRef<number | null>(null);
   const generateAbortRef = useRef<AbortController | null>(null);
   const refineAbortRef = useRef<AbortController | null>(null);
@@ -1387,6 +1399,7 @@ export default function App() {
         setRefineError(data.verification.bundleError);
       }
 
+      pushUndoSnapshot(activeProject.id, activeProject.files);
       updateActiveProject((prev) => ({
         ...prev,
         appAiEnabled: Boolean(prev.appAiEnabled || enableAppAiForRefine),
@@ -1756,18 +1769,34 @@ export default function App() {
               ],
             }))
           }
-          onDeleteFile={(filePath) =>
+          onDeleteFile={(filePath) => {
+            pushUndoSnapshot(activeProject.id, activeProject.files);
             updateActiveProject((prev) => ({
               ...prev,
               files: prev.files.filter((f) => f.path !== filePath),
-            }))
-          }
-          onCommitVisualPatch={(patch) =>
+            }));
+          }}
+          onCommitVisualPatch={(patch) => {
+            pushUndoSnapshot(activeProject.id, activeProject.files);
             updateActiveProject((prev) => ({
               ...prev,
               files: applyVisualPatchToFiles(prev.files, patch),
-            }))
-          }
+            }));
+          }}
+          canUndo={(undoStacks[activeProject.id]?.length ?? 0) > 0}
+          onUndoLastChange={() => {
+            const stack = undoStacks[activeProject.id];
+            if (!stack || stack.length === 0) return;
+            const previousFiles = stack[stack.length - 1];
+            setUndoStacks((prev) => ({
+              ...prev,
+              [activeProject.id]: (prev[activeProject.id] || []).slice(0, -1),
+            }));
+            updateActiveProject((prev) => ({
+              ...prev,
+              files: previousFiles.map((f) => ({ ...f })),
+            }));
+          }}
           onRefineWithAi={handleRefineWithAi}
           onCancelRefine={handleCancelRefine}
           onChangeWebSearchMode={(mode) => handleUpdateSettings({ webSearchMode: mode })}

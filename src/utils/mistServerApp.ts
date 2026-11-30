@@ -479,6 +479,12 @@ export async function bundleProjectToHtml(params: {
   const appEntry = resolveAppEntryPath(normalizedFiles);
   const entryPath = fileMap.has('src/main.tsx') ? 'src/main.tsx' : '__mist_entry.tsx';
 
+  const safeTitle = params.title.replace(/[<>]/g, '');
+  const isStandaloneExport = Boolean(params.standaloneExport);
+  const initialAppAiEnabled = isStandaloneExport ? false : Boolean(params.enableAppAi);
+  const inlineVendorScript = Boolean(params.includeInspector) || isStandaloneExport;
+  const includeInspector = isStandaloneExport ? false : Boolean(params.includeInspector);
+
   const syntheticEntry = appEntry
     ? `
     import React from 'react';
@@ -498,6 +504,17 @@ export async function bundleProjectToHtml(params: {
       }
       static getDerivedStateFromError(error) {
         return { error };
+      }
+      componentDidCatch(error, info) {
+        try {
+          if (${includeInspector ? 'true' : 'false'} && typeof window !== 'undefined' && window.parent && window.parent !== window) {
+            window.parent.postMessage({
+              type: 'MIST_PREVIEW_RUNTIME_ERROR',
+              message: String(error && error.message ? error.message : error),
+              stack: String((error && error.stack) || (info && info.componentStack) || '').slice(0, 1200)
+            }, '*');
+          }
+        } catch (_) {}
       }
       render() {
         if (this.state.error) {
@@ -739,12 +756,6 @@ export async function bundleProjectToHtml(params: {
     .join('\n')
     .replace(/<\/style/gi, '<\\/style');
 
-  const safeTitle = params.title.replace(/[<>]/g, '');
-  const isStandaloneExport = Boolean(params.standaloneExport);
-  const initialAppAiEnabled = isStandaloneExport ? false : Boolean(params.enableAppAi);
-  const inlineVendorScript = Boolean(params.includeInspector) || isStandaloneExport;
-  const includeInspector = isStandaloneExport ? false : Boolean(params.includeInspector);
-
   // Runtime sandbox compatibility (isolated storage shim inside opaque srcDoc without allow-same-origin,
   // plus authenticated parent postMessage relay for /api/app-ai so no keys/tokens leak into the iframe).
   const MIST_APP_AI_RUNTIME_SCRIPT = `
@@ -754,6 +765,32 @@ export async function bundleProjectToHtml(params: {
   var origFetch = window.fetch ? window.fetch.bind(window) : null;
   var pendingAiRequests = {};
   var reqCounter = 0;
+  var forwardRuntimeErrors = ${includeInspector ? 'true' : 'false'};
+
+  function postRuntimeError(msg, stack) {
+    if (!forwardRuntimeErrors || !window.parent || window.parent === window) return;
+    try {
+      window.parent.postMessage({
+        type: 'MIST_PREVIEW_RUNTIME_ERROR',
+        message: String(msg || 'Runtime error').slice(0, 500),
+        stack: String(stack || '').slice(0, 1200)
+      }, '*');
+    } catch (_) {}
+  }
+
+  if (forwardRuntimeErrors) {
+    window.addEventListener('error', function(ev) {
+      var errMsg = (ev && (ev.message || (ev.error && ev.error.message))) || 'Uncaught runtime error';
+      var errStack = (ev && ev.error && ev.error.stack) ? ev.error.stack : (ev && ev.filename ? (ev.filename + ':' + ev.lineno) : '');
+      postRuntimeError(errMsg, errStack);
+    });
+    window.addEventListener('unhandledrejection', function(ev) {
+      var reason = ev && ev.reason;
+      var msg = (reason && reason.message) ? reason.message : String(reason || 'Unhandled promise rejection');
+      var stack = (reason && reason.stack) ? reason.stack : '';
+      postRuntimeError(msg, stack);
+    });
+  }
 
   // Provide isolated in-memory Storage inside opaque sandbox so generated apps using localStorage work safely
   function makeMemoryStorage() {
