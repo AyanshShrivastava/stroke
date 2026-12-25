@@ -1,9 +1,10 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   CheckCircle2,
   Globe,
   Loader2,
   Lock,
+  Pencil,
   Plus,
   RefreshCw,
   Terminal,
@@ -29,6 +30,46 @@ const CLIENT_LABELS = [
   { id: "kilo", name: "Kilo" },
 ];
 
+const QUICK_PRESETS: {
+  id: string;
+  label: string;
+  transport: "http" | "stdio";
+  command?: string;
+  args?: string;
+  url?: string;
+  kv?: string;
+}[] = [
+  {
+    id: "blender",
+    label: "Blender MCP",
+    transport: "stdio",
+    command: "uvx",
+    args: "blender-mcp",
+  },
+  {
+    id: "playwright",
+    label: "Playwright",
+    transport: "stdio",
+    command: "npx",
+    args: "-y @playwright/mcp@latest",
+  },
+  {
+    id: "github-mcp-server",
+    label: "GitHub MCP",
+    transport: "stdio",
+    command: "npx",
+    args: "-y @modelcontextprotocol/server-github",
+    kv: "GITHUB_PERSONAL_ACCESS_TOKEN=$GITHUB_TOKEN",
+  },
+  {
+    id: "context7",
+    label: "Context7 Docs",
+    transport: "stdio",
+    command: "npx",
+    args: "-y @upstash/context7-mcp@latest",
+  },
+];
+
 export default function McpHubView({
   servers,
   onRefresh,
@@ -36,7 +77,8 @@ export default function McpHubView({
   onRemove,
   onSyncA2a,
 }: McpHubViewProps) {
-  const [showAdd, setShowAdd] = useState(false);
+  const [showModal, setShowModal] = useState(false);
+  const [editing, setEditing] = useState(false);
   const [serverId, setServerId] = useState("");
   const [transport, setTransport] = useState<"http" | "stdio">("http");
   const [url, setUrl] = useState("");
@@ -46,6 +88,51 @@ export default function McpHubView({
   const [saving, setSaving] = useState(false);
   const [lastSummary, setLastSummary] = useState<McpSyncSummary | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setShowModal(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  const openAdd = () => {
+    setError(null);
+    setEditing(false);
+    setServerId("");
+    setTransport("http");
+    setUrl("");
+    setCommand("");
+    setArgsRaw("");
+    setKvRaw("");
+    setShowModal(true);
+  };
+
+  const openEdit = (srv: UnifiedMcpServer) => {
+    setError(null);
+    setEditing(true);
+    setServerId(srv.id);
+    setTransport(srv.transport);
+    setUrl(srv.url ?? "");
+    setCommand(srv.command ?? "");
+    setArgsRaw(srv.args.join(" "));
+    const map = srv.transport === "http" ? srv.headers : srv.env;
+    setKvRaw(Object.entries(map).map(([k, v]) => `${k}=${v}`).join("\n"));
+    setShowModal(true);
+  };
+
+  const applyPreset = (p: (typeof QUICK_PRESETS)[number]) => {
+    setError(null);
+    setEditing(false);
+    setServerId(p.id);
+    setTransport(p.transport);
+    setUrl(p.url ?? "");
+    setCommand(p.command ?? "");
+    setArgsRaw(p.args ?? "");
+    setKvRaw(p.kv ?? "");
+    setShowModal(true);
+  };
 
   const handleSave = async () => {
     setError(null);
@@ -81,12 +168,7 @@ export default function McpHubView({
         isManagedA2a: false,
       });
       setLastSummary(summary);
-      setShowAdd(false);
-      setServerId("");
-      setUrl("");
-      setCommand("");
-      setArgsRaw("");
-      setKvRaw("");
+      setShowModal(false);
     } catch (e) {
       setError(String(e));
     } finally {
@@ -125,10 +207,7 @@ export default function McpHubView({
           </button>
           <button
             type="button"
-            onClick={() => {
-              setError(null);
-              setShowAdd(true);
-            }}
+            onClick={openAdd}
             className="stroke-primary-gradient inline-flex h-8 items-center gap-1.5 rounded-lg px-3.5 text-xs font-semibold cursor-pointer"
           >
             <Plus className="h-3.5 w-3.5" />
@@ -138,7 +217,27 @@ export default function McpHubView({
       </header>
 
       <div className="stroke-scrollbar flex-1 overflow-y-auto p-6">
-        <div className="mx-auto max-w-4xl space-y-4">
+        <div className="mx-auto max-w-4xl space-y-5">
+          {/* Quick Presets */}
+          <div className="space-y-2">
+            <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--stroke-ink-muted)]">
+              Quick Presets (One-Click for All 4 CLIs)
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {QUICK_PRESETS.map((p) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  onClick={() => applyPreset(p)}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-[var(--stroke-border)] bg-white/80 px-3 py-1.5 text-xs font-medium hover:bg-zinc-100 dark:bg-white/[0.03] dark:hover:bg-white/[0.07] cursor-pointer"
+                >
+                  <Plus className="h-3 w-3 text-indigo-400" />
+                  <span>{p.label}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+
           {lastSummary && (
             <div className="rounded-xl border border-[var(--stroke-border)] bg-zinc-50/80 p-3.5 dark:bg-white/[0.025]">
               <div className="text-xs font-semibold text-zinc-900 dark:text-zinc-100">
@@ -167,8 +266,8 @@ export default function McpHubView({
             <div className="stroke-surface-card rounded-2xl p-10 text-center space-y-2">
               <div className="text-sm font-semibold">No MCP servers configured yet</div>
               <p className="text-xs text-[var(--stroke-ink-muted)]">
-                Add your first server (e.g., Roblox Studio, Blender, GitHub, or any Streamable HTTP MCP endpoint) and
-                Stroke writes it into all 4 CLIs immediately.
+                Pick a preset above or click <strong>Add MCP Server</strong> and Stroke writes it into all 4 CLIs
+                immediately.
               </p>
             </div>
           ) : (
@@ -176,7 +275,9 @@ export default function McpHubView({
               {servers.map((srv) => (
                 <div
                   key={srv.id}
-                  className="stroke-surface-card flex flex-col justify-between gap-3 rounded-xl p-4 sm:flex-row sm:items-center"
+                  className={`stroke-surface-card flex flex-col justify-between gap-3 rounded-xl p-4 sm:flex-row sm:items-center ${
+                    srv.enabled ? "" : "opacity-60"
+                  }`}
                 >
                   <div className="min-w-0 space-y-1">
                     <div className="flex items-center gap-2">
@@ -191,6 +292,11 @@ export default function McpHubView({
                       {srv.isManagedA2a && (
                         <span className="rounded-full bg-indigo-500/12 px-2 py-0.5 text-[10px] font-medium text-indigo-600 dark:text-indigo-300">
                           Managed Team Hub
+                        </span>
+                      )}
+                      {!srv.enabled && (
+                        <span className="rounded-full bg-zinc-200 px-2 py-0.5 text-[10px] font-medium text-zinc-600 dark:bg-zinc-800 dark:text-zinc-400">
+                          Disabled
                         </span>
                       )}
                     </div>
@@ -220,22 +326,43 @@ export default function McpHubView({
                   </div>
 
                   <div className="flex shrink-0 items-center gap-2">
+                    {!srv.isManagedA2a && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void onUpsert({ ...srv, enabled: !srv.enabled }).then(setLastSummary)
+                        }
+                        className="rounded-lg border border-[var(--stroke-border)] px-2.5 py-1.5 text-[11px] font-medium hover:bg-zinc-100 dark:hover:bg-white/[0.06] cursor-pointer"
+                      >
+                        {srv.enabled ? "Disable" : "Enable"}
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => void onUpsert(srv).then(setLastSummary)}
                       className="rounded-lg border border-[var(--stroke-border)] px-2.5 py-1.5 text-[11px] font-medium hover:bg-zinc-100 dark:hover:bg-white/[0.06] cursor-pointer"
                     >
-                      Sync to All 4
+                      Sync All 4
                     </button>
                     {!srv.isManagedA2a && (
-                      <button
-                        type="button"
-                        onClick={() => void onRemove(srv.id).then(setLastSummary)}
-                        aria-label={`Remove ${srv.id}`}
-                        className="rounded-lg p-1.5 text-[var(--stroke-ink-muted)] hover:bg-red-500/15 hover:text-red-500 cursor-pointer"
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </button>
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => openEdit(srv)}
+                          aria-label={`Edit ${srv.id}`}
+                          className="rounded-lg p-1.5 text-[var(--stroke-ink-muted)] hover:bg-zinc-100 hover:text-zinc-900 dark:hover:bg-white/[0.08] dark:hover:text-white cursor-pointer"
+                        >
+                          <Pencil className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void onRemove(srv.id).then(setLastSummary)}
+                          aria-label={`Remove ${srv.id}`}
+                          className="rounded-lg p-1.5 text-[var(--stroke-ink-muted)] hover:bg-red-500/15 hover:text-red-500 cursor-pointer"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      </>
                     )}
                   </div>
                 </div>
@@ -245,20 +372,26 @@ export default function McpHubView({
         </div>
       </div>
 
-      {/* Add Unified MCP Modal */}
-      {showAdd && (
+      {/* Add / Edit Unified MCP Modal */}
+      {showModal && (
         <div
           role="dialog"
           aria-modal="true"
-          aria-label="Add unified MCP server"
+          aria-label={editing ? "Edit MCP server" : "Add unified MCP server"}
+          onClick={() => setShowModal(false)}
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
         >
-          <div className="w-full max-w-lg rounded-2xl stroke-surface-card p-5 space-y-3.5">
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-lg rounded-2xl stroke-surface-card p-5 space-y-3.5"
+          >
             <div className="flex items-center justify-between">
-              <h2 className="font-display text-base font-semibold">Add MCP Server to All 4 CLIs</h2>
+              <h2 className="font-display text-base font-semibold">
+                {editing ? `Edit ${serverId}` : "Add MCP Server to All 4 CLIs"}
+              </h2>
               <button
                 type="button"
-                onClick={() => setShowAdd(false)}
+                onClick={() => setShowModal(false)}
                 className="rounded p-1 hover:bg-zinc-100 dark:hover:bg-white/[0.08] cursor-pointer"
               >
                 <X className="h-4 w-4" />
@@ -273,9 +406,10 @@ export default function McpHubView({
 
             <input
               value={serverId}
+              disabled={editing}
               onChange={(e) => setServerId(e.target.value)}
               placeholder="Server ID (e.g., blender, roblox-studio, github)"
-              className="w-full rounded-lg border border-[var(--stroke-border)] bg-transparent px-3 py-2 font-mono text-xs"
+              className="w-full rounded-lg border border-[var(--stroke-border)] bg-transparent px-3 py-2 font-mono text-xs disabled:opacity-60"
             />
 
             <div className="grid grid-cols-2 gap-2">
@@ -315,7 +449,7 @@ export default function McpHubView({
                 <input
                   value={command}
                   onChange={(e) => setCommand(e.target.value)}
-                  placeholder="Command (e.g., npx, node, python3)"
+                  placeholder="Command (e.g., npx, node, uvx, python3)"
                   className="w-full rounded-lg border border-[var(--stroke-border)] bg-transparent px-3 py-2 font-mono text-xs"
                 />
                 <input
@@ -334,7 +468,7 @@ export default function McpHubView({
               placeholder={
                 transport === "http"
                   ? "Optional headers (one per line: Authorization=Bearer $TOKEN)"
-                  : "Optional env vars (one per line: API_KEY=value)"
+                  : "Optional env vars (one per line: API_KEY=$VALUE)"
               }
               className="w-full rounded-lg border border-[var(--stroke-border)] bg-transparent px-3 py-2 font-mono text-xs"
             />
@@ -348,7 +482,7 @@ export default function McpHubView({
             <div className="flex justify-end gap-2 pt-1">
               <button
                 type="button"
-                onClick={() => setShowAdd(false)}
+                onClick={() => setShowModal(false)}
                 className="rounded-lg border border-[var(--stroke-border)] px-3 py-1.5 text-xs cursor-pointer"
               >
                 Cancel
@@ -360,7 +494,7 @@ export default function McpHubView({
                 className="stroke-primary-gradient inline-flex items-center gap-1.5 rounded-lg px-4 py-1.5 text-xs font-semibold cursor-pointer"
               >
                 {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                <span>Add & Sync to All 4</span>
+                <span>{editing ? "Save & Sync All 4" : "Add & Sync to All 4"}</span>
               </button>
             </div>
           </div>

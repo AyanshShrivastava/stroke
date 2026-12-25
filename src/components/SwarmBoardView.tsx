@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   ArrowRightLeft,
   CheckCircle2,
@@ -8,11 +8,12 @@ import {
   Play,
   Plus,
   RefreshCw,
+  Search,
   Send,
   Square,
   X,
 } from "lucide-react";
-import type { A2ASnapshot, A2AStatus, BoardTask } from "../types/stroke";
+import type { A2ASnapshot, A2AStatus, BoardTask, PeerAgent } from "../types/stroke";
 import { formatRelativeTime } from "../lib/router";
 
 interface SwarmBoardViewProps {
@@ -41,6 +42,185 @@ const AGENT_STATUS_DOT: Record<string, string> = {
   offline: "bg-zinc-300 dark:bg-zinc-700",
 };
 
+const NODE_DOT_HEX: Record<string, string> = {
+  active: "#10b981",
+  reviewing: "#f59e0b",
+  idle: "#71717a",
+  rate_limited: "#ef4444",
+  offline: "#52525b",
+};
+
+function renderHighlightedMentions(text: string) {
+  const parts = text.split(/(@[a-zA-Z0-9_-]+)/g);
+  return parts.map((part, idx) =>
+    part.startsWith("@") ? (
+      <span
+        key={idx}
+        className="rounded bg-indigo-500/12 px-1 py-0.2 font-mono text-[11px] font-medium text-indigo-600 dark:text-indigo-300"
+      >
+        {part}
+      </span>
+    ) : (
+      <span key={idx}>{part}</span>
+    )
+  );
+}
+
+function SwarmGraph({
+  agents,
+  messages,
+}: {
+  agents: PeerAgent[];
+  messages: A2ASnapshot["recentMessages"];
+}) {
+  const visible = agents.slice(0, 6);
+  const cx = 320;
+  const cy = 175;
+  const rx = 210;
+  const ry = 115;
+
+  const positions = useMemo(() => {
+    const map = new Map<string, { x: number; y: number; agent: PeerAgent }>();
+    visible.forEach((agent, i) => {
+      const angle = (i / Math.max(1, visible.length)) * Math.PI * 2 - Math.PI / 2;
+      map.set(agent.agentId, {
+        x: cx + Math.cos(angle) * rx,
+        y: cy + Math.sin(angle) * ry,
+        agent,
+      });
+    });
+    return map;
+  }, [visible]);
+
+  const { edges, broadcasts } = useMemo(() => {
+    const counts = new Map<string, { from: string; to: string; count: number }>();
+    const allCount = new Map<string, number>();
+    for (const m of messages) {
+      if (m.toAgent && m.toAgent !== "all" && positions.has(m.fromAgent) && positions.has(m.toAgent)) {
+        const key = `${m.fromAgent}->${m.toAgent}`;
+        const cur = counts.get(key) ?? { from: m.fromAgent, to: m.toAgent, count: 0 };
+        cur.count += 1;
+        counts.set(key, cur);
+      } else if (m.kind === "broadcast" || m.toAgent === "all") {
+        allCount.set(m.fromAgent, (allCount.get(m.fromAgent) ?? 0) + 1);
+      }
+    }
+    return { edges: [...counts.values()], broadcasts: allCount };
+  }, [messages, positions]);
+
+  return (
+    <div className="mx-auto max-w-3xl space-y-3">
+      <div className="stroke-surface-card rounded-2xl p-4">
+        <div className="mb-2 flex items-center justify-between text-xs">
+          <span className="font-semibold text-zinc-900 dark:text-zinc-100">
+            Peer Interaction Graph
+          </span>
+          <span className="font-mono text-[10px] text-[var(--stroke-ink-muted)]">
+            {visible.length} peers · {edges.length} direct links
+          </span>
+        </div>
+        <svg
+          viewBox="0 0 640 350"
+          className="h-[340px] w-full"
+          role="img"
+          aria-label="Directed @mention interaction graph between peer agents"
+        >
+          <defs>
+            <marker
+              id="stroke-arrow"
+              markerWidth="8"
+              markerHeight="8"
+              refX="7"
+              refY="3"
+              orient="auto"
+            >
+              <path d="M0,0 L0,6 L7,3 z" fill="currentColor" opacity="0.55" />
+            </marker>
+          </defs>
+
+          {edges.map((e) => {
+            const a = positions.get(e.from)!;
+            const b = positions.get(e.to)!;
+            const dx = b.x - a.x;
+            const dy = b.y - a.y;
+            const dist = Math.hypot(dx, dy) || 1;
+            const ux = dx / dist;
+            const uy = dy / dist;
+            const x1 = a.x + ux * 58;
+            const y1 = a.y + uy * 22;
+            const x2 = b.x - ux * 60;
+            const y2 = b.y - uy * 22;
+            const sw = Math.min(4.5, 1.2 + e.count * 0.7);
+            return (
+              <g key={`${e.from}-${e.to}`} className="text-zinc-500 dark:text-zinc-400">
+                <line
+                  x1={x1}
+                  y1={y1}
+                  x2={x2}
+                  y2={y2}
+                  stroke="currentColor"
+                  strokeOpacity={0.5}
+                  strokeWidth={sw}
+                  markerEnd="url(#stroke-arrow)"
+                />
+                <text
+                  x={(x1 + x2) / 2}
+                  y={(y1 + y2) / 2 - 6}
+                  textAnchor="middle"
+                  className="fill-zinc-500 font-mono text-[10px]"
+                >
+                  {e.count}
+                </text>
+              </g>
+            );
+          })}
+
+          {[...positions.values()].map(({ x, y, agent }) => {
+            const bc = broadcasts.get(agent.agentId) ?? 0;
+            return (
+              <g key={agent.agentId} transform={`translate(${x - 62}, ${y - 20})`}>
+                <rect
+                  width="124"
+                  height="40"
+                  rx="20"
+                  className="fill-white stroke-zinc-300 dark:fill-[#16161c] dark:stroke-white/15"
+                  strokeWidth="1.2"
+                />
+                <circle
+                  cx="18"
+                  cy="20"
+                  r="4.5"
+                  fill={NODE_DOT_HEX[agent.status] ?? NODE_DOT_HEX.idle}
+                />
+                <text
+                  x="30"
+                  y="24"
+                  className="fill-zinc-900 dark:fill-zinc-100 text-[12px] font-semibold"
+                >
+                  {agent.displayName.slice(0, 12)}
+                </text>
+                {bc > 0 && (
+                  <g transform="translate(88, -10)">
+                    <rect width="42" height="16" rx="8" className="fill-zinc-900 dark:fill-indigo-500/80" />
+                    <text x="21" y="11" textAnchor="middle" className="fill-white font-mono text-[9px]">
+                      @all {bc}
+                    </text>
+                  </g>
+                )}
+              </g>
+            );
+          })}
+        </svg>
+        {edges.length === 0 && (
+          <p className="mt-1 text-center text-[11px] text-[var(--stroke-ink-muted)]">
+            Direct edges appear automatically as peers exchange `@mention` messages on A2A Hub.
+          </p>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export default function SwarmBoardView({
   status,
   snapshot,
@@ -51,14 +231,46 @@ export default function SwarmBoardView({
   onPostMessage,
   onUpdateGoal,
 }: SwarmBoardViewProps) {
-  const [subTab, setSubTab] = useState<"board" | "feed" | "decisions">("board");
+  const [subTab, setSubTab] = useState<"board" | "feed" | "graph" | "decisions">("board");
   const [noteInput, setNoteInput] = useState("");
+  const [feedQuery, setFeedQuery] = useState("");
+  const [senderFilter, setSenderFilter] = useState<string>("all");
   const [showNewTask, setShowNewTask] = useState(false);
   const [taskTitle, setTaskTitle] = useState("");
   const [taskDesc, setTaskDesc] = useState("");
   const [taskPriority, setTaskPriority] = useState("medium");
   const [editingGoal, setEditingGoal] = useState(false);
   const [goalDraft, setGoalDraft] = useState("");
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setShowNewTask(false);
+        setEditingGoal(false);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  const filteredMessages = useMemo(() => {
+    if (!snapshot) return [];
+    const q = feedQuery.trim().toLowerCase();
+    return snapshot.recentMessages.filter((m) => {
+      if (senderFilter !== "all" && m.fromAgent !== senderFilter) return false;
+      if (!q) return true;
+      return (
+        m.body.toLowerCase().includes(q) ||
+        m.fromAgent.toLowerCase().includes(q) ||
+        (m.toAgent ?? "").toLowerCase().includes(q)
+      );
+    });
+  }, [snapshot, feedQuery, senderFilter]);
+
+  const senders = useMemo(() => {
+    if (!snapshot) return [];
+    return [...new Set(snapshot.recentMessages.map((m) => m.fromAgent))];
+  }, [snapshot]);
 
   const sendNote = async () => {
     const trimmed = noteInput.trim();
@@ -180,6 +392,7 @@ export default function SwarmBoardView({
                     <input
                       value={goalDraft}
                       onChange={(e) => setGoalDraft(e.target.value)}
+                      onKeyDown={(e) => e.key === "Enter" && void saveGoal()}
                       className="flex-1 rounded-lg border border-[var(--stroke-border)] bg-white px-2.5 py-1 text-xs dark:bg-zinc-900"
                     />
                     <button
@@ -260,7 +473,12 @@ export default function SwarmBoardView({
                 [
                   { id: "board", label: "Tasks", count: snapshot.tasks.length },
                   { id: "feed", label: "Peer Feed", count: snapshot.recentMessages.length },
-                  { id: "decisions", label: "Decisions & Locks", count: snapshot.decisions.length + snapshot.locks.length },
+                  { id: "graph", label: "Graph", count: snapshot.agents.length },
+                  {
+                    id: "decisions",
+                    label: "Decisions, Locks & Handoffs",
+                    count: snapshot.decisions.length + snapshot.locks.length + snapshot.handoffs.length,
+                  },
                 ] as const
               ).map((tab) => (
                 <button
@@ -334,13 +552,56 @@ export default function SwarmBoardView({
 
             {subTab === "feed" && (
               <div className="mx-auto flex max-w-3xl flex-col gap-3">
+                {/* Search & sender filters */}
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="relative min-w-[200px] flex-1">
+                    <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--stroke-ink-muted)]" />
+                    <input
+                      value={feedQuery}
+                      onChange={(e) => setFeedQuery(e.target.value)}
+                      placeholder="Filter peer messages…"
+                      aria-label="Filter peer messages"
+                      className="w-full rounded-lg border border-[var(--stroke-border)] bg-white py-1.5 pl-8 pr-2.5 text-xs focus:outline-none dark:bg-[#111115]"
+                    />
+                  </div>
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => setSenderFilter("all")}
+                      className={`rounded-full px-2.5 py-1 text-[10px] font-medium cursor-pointer ${
+                        senderFilter === "all"
+                          ? "bg-zinc-900 text-white dark:bg-white dark:text-zinc-950"
+                          : "border border-[var(--stroke-border)] text-[var(--stroke-ink-muted)]"
+                      }`}
+                    >
+                      All
+                    </button>
+                    {senders.map((s) => (
+                      <button
+                        key={s}
+                        type="button"
+                        onClick={() => setSenderFilter(s)}
+                        className={`rounded-full px-2.5 py-1 font-mono text-[10px] font-medium cursor-pointer ${
+                          senderFilter === s
+                            ? "bg-zinc-900 text-white dark:bg-white dark:text-zinc-950"
+                            : "border border-[var(--stroke-border)] text-[var(--stroke-ink-muted)]"
+                        }`}
+                      >
+                        {s}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
                 <div className="space-y-2">
-                  {snapshot.recentMessages.length === 0 ? (
+                  {filteredMessages.length === 0 ? (
                     <div className="rounded-xl border border-dashed border-[var(--stroke-border)] p-8 text-center text-xs text-[var(--stroke-ink-muted)]">
-                      No peer messages yet. Broadcast a steering note below or launch a team request in Studio.
+                      {snapshot.recentMessages.length === 0
+                        ? "No peer messages yet. Broadcast a steering note below or launch a team request in Studio."
+                        : "No messages match your current filter."}
                     </div>
                   ) : (
-                    snapshot.recentMessages.map((m) => (
+                    filteredMessages.map((m) => (
                       <div
                         key={m.id}
                         className="stroke-surface-card rounded-xl px-4 py-3 text-xs"
@@ -363,7 +624,7 @@ export default function SwarmBoardView({
                           </span>
                         </div>
                         <p className="mt-1.5 whitespace-pre-wrap text-zinc-700 dark:text-zinc-300">
-                          {m.body}
+                          {renderHighlightedMentions(m.body)}
                         </p>
                       </div>
                     ))
@@ -376,7 +637,7 @@ export default function SwarmBoardView({
                     value={noteInput}
                     onChange={(e) => setNoteInput(e.target.value)}
                     onKeyDown={(e) => e.key === "Enter" && void sendNote()}
-                    placeholder="Send a steering note to all agents…"
+                    placeholder="Send a steering note to all agents… (use @freebuff, @opencode, @freepi, @kilo)"
                     className="flex-1 bg-transparent px-2 text-xs text-zinc-900 placeholder:text-[var(--stroke-ink-muted)] focus:outline-none dark:text-zinc-100"
                   />
                   <button
@@ -391,8 +652,12 @@ export default function SwarmBoardView({
               </div>
             )}
 
+            {subTab === "graph" && (
+              <SwarmGraph agents={snapshot.agents} messages={snapshot.recentMessages} />
+            )}
+
             {subTab === "decisions" && (
-              <div className="mx-auto grid max-w-4xl grid-cols-1 gap-4 md:grid-cols-2">
+              <div className="mx-auto grid max-w-5xl grid-cols-1 gap-4 lg:grid-cols-3">
                 <div className="space-y-2">
                   <h2 className="text-xs font-semibold text-zinc-700 dark:text-zinc-300">
                     Blackboard Decisions
@@ -442,6 +707,34 @@ export default function SwarmBoardView({
                     ))
                   )}
                 </div>
+
+                <div className="space-y-2">
+                  <h2 className="text-xs font-semibold text-zinc-700 dark:text-zinc-300">
+                    Structured Handoffs
+                  </h2>
+                  {snapshot.handoffs.length === 0 ? (
+                    <div className="rounded-xl border border-dashed border-[var(--stroke-border)] p-5 text-xs text-[var(--stroke-ink-muted)]">
+                      No pending handoffs.
+                    </div>
+                  ) : (
+                    snapshot.handoffs.map((h) => (
+                      <div key={h.id} className="stroke-surface-card rounded-xl p-3.5 text-xs space-y-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-mono font-semibold text-zinc-950 dark:text-white">
+                            {h.fromAgent} → {h.toAgent ?? "any peer"}
+                          </span>
+                          <span className="rounded bg-zinc-100 px-1.5 py-0.5 text-[9px] font-mono uppercase dark:bg-zinc-800">
+                            {h.reason}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-zinc-700 dark:text-zinc-300">{h.nextStep}</p>
+                        <div className="font-mono text-[10px] text-[var(--stroke-ink-muted)]">
+                          {h.pickedUpBy ? `Picked up by ${h.pickedUpBy}` : formatRelativeTime(h.createdAt)}
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </div>
               </div>
             )}
           </div>
@@ -454,9 +747,13 @@ export default function SwarmBoardView({
           role="dialog"
           aria-modal="true"
           aria-label="Create A2A task"
+          onClick={() => setShowNewTask(false)}
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
         >
-          <div className="w-full max-w-md rounded-2xl stroke-surface-card p-5 space-y-3">
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md rounded-2xl stroke-surface-card p-5 space-y-3"
+          >
             <div className="flex items-center justify-between">
               <h2 className="font-display text-base font-semibold">New Swarm Task</h2>
               <button

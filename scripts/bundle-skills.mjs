@@ -31,17 +31,25 @@ const SECRET_PATTERNS = [
 ];
 
 function classifySkill(id, desc) {
-  const hay = `${id} ${desc}`.toLowerCase();
-  if (id.startsWith("roblox") || id.startsWith("fwjelaa") || id.startsWith("woken") || /\broblox\b|\bluau\b|\br15\b|\br6\b/.test(hay)) return "Roblox";
-  if (id.startsWith("blender") || /\bblender\b|\bbpy\b/.test(hay)) return "Blender";
-  if (/\b(unity|godot|unreal|ue5|gdscript)\b/.test(hay)) return "Engines";
-  if (id.startsWith("genre-") || /\bgame\s+(dev|design|genre|art|loop|feel)\b|\bvoxel\b|\bpixel-art\b|\bhd-2d\b|\bisometric\b/.test(hay)) return "Game Design";
-  if (/\b(animation|animat|rigging|cloth|hair|sculpt|retopo|uv|texture|vfx|shader|particle|physics|collision|lod|lighting|rendering|lookdev|camera|cinematic|cutscene|character|creature|prop|vehicle|vegetation|archviz|biome|fantasy|sci-fi|horror|stylized|cartoon|anime|manga|chibi|noir|minimalist|painterly|comic|brutalist|cozy|dark-gritty|dream|liminal|neon|retro|stop-motion|vector|hand-painted|lowpoly|realistic)\b/.test(hay)) return "3D & Art";
-  if (id.startsWith("tauri")) return "Desktop & Tauri";
-  if (/\b(ui|ux|design|css|tailwind|react|next|frontend|web-perf|accessibility|wcag|svg|html|figma|browser)\b/.test(hay)) return "UI & Web";
-  if (/\b(security|auth|sql|xss|sast|vuln|exploit|threat|secret|hardening|audit|api-security)\b/.test(hay)) return "Security";
-  if (/\b(backend|api|database|postgres|prisma|node|fastapi|python|rust|typescript|graphql|docker|cloudflare|vercel|firebase|clerk|sentry|deploy)\b/.test(hay)) return "Backend & Infra";
-  if (/\b(mujoco|robot|so101|fr3|xlerobot|pick-and-place|sim2real|servo|motion-planning|charuco)\b/.test(hay)) return "Robotics & Sim";
+  const lid = id.toLowerCase();
+  const ldesc = desc.toLowerCase();
+
+  // 1. Explicit ID-prefix priority prevents false positives from descriptions
+  if (lid.startsWith("roblox") || lid.startsWith("fwjelaa") || lid.startsWith("woken") || lid.startsWith("animate-roblox") || lid.startsWith("create-roblox") || lid.startsWith("scenario-roblox") || lid.startsWith("universal-r15") || lid.startsWith("universal-r6") || lid.startsWith("stud-") || lid === "studify") return "Roblox";
+  if (lid.startsWith("blender") || lid.startsWith("scenario-blender") || lid === "text-to-blender") return "Blender";
+  if (lid.startsWith("tauri")) return "Desktop & Tauri";
+  if (lid.startsWith("unity") || lid.startsWith("godot") || lid.startsWith("unreal") || lid.startsWith("threejs")) return "Engines";
+  if (lid.startsWith("genre-") || lid.startsWith("game-") || lid.startsWith("make-") || /\b(game design|game-art|voxel|pixel-art|hd-2d|isometric|retro-8bit|retro-16bit)\b/.test(lid)) return "Game Design";
+  if (lid.startsWith("mujoco") || /\b(so101|fr3|xlerobot|robot|sim2real|pick-and-place|charuco|visual-servoing|motion-planning)\b/.test(lid)) return "Robotics & Sim";
+  if (/\b(security|auth|sql-injection|xss|sast|vuln|exploit|threat|secret|hardening|broken-authentication|wcag)\b/.test(lid)) return "Security";
+  if (/\b(animation|animat|rigging|cloth|hair|sculpt|retopo|uv-workflow|texture|vfx|shader|particle|physics|collision|lod|lighting|rendering|lookdev|camera|cinematic|cutscene|character|creature|prop|vehicle|vegetation|archviz|biome|fantasy|sci-fi|horror|stylized|cartoon|anime|manga|chibi|noir|minimalist|painterly|comic|brutalist|cozy|dark-gritty|dream|liminal|neon|stop-motion|vector|hand-painted|lowpoly|realistic|wireframe|contour|multiview|landmark|fit-repair|orthographic|mascot)\b/.test(lid)) return "3D & Art";
+  if (/\b(ui|ux|design|css|tailwind|react|next|frontend|web-perf|web-design|accessibility|figma|browser|html|a11y|orbital-hud|frutiger)\b/.test(lid)) return "UI & Web";
+  if (/\b(backend|api|database|postgres|prisma|node|fastapi|python|rust|typescript|javascript|graphql|docker|cloudflare|vercel|firebase|clerk|sentry|deploy|uv-package|durable-objects|workers|queues|wrangler)\b/.test(lid)) return "Backend & Infra";
+
+  // 2. Fallback word-boundary description match
+  if (/\broblox\b|\bluau\b/.test(ldesc)) return "Roblox";
+  if (/\bblender\b/.test(ldesc)) return "Blender";
+  if (/\b(unity|godot|unreal)\b/.test(ldesc)) return "Engines";
   return "Workflow & AI";
 }
 

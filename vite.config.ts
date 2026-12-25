@@ -29,5 +29,14 @@ export default defineConfig({
     sourcemap: !!process.env.TAURI_ENV_DEBUG,
     outDir: "dist",
     emptyOutDir: true,
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          xterm: ["@xterm/xterm", "@xterm/addon-fit", "@xterm/addon-web-links"],
+          icons: ["lucide-react"],
+          vendor: ["react", "react-dom"],
+        },
+      },
+    },
   },
 });

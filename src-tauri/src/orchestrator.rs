@@ -150,6 +150,22 @@ impl Orchestrator {
             self.dispatch_peers(&app, &pty, &cwd, &prompt, &a2a_url, &mut active_agents).await;
         }
 
+        let baseline_tasks: u64 = if !escalated && a2a.health_check(a2a_port).await {
+            a2a.get_snapshot(a2a_port)
+                .await
+                .ok()
+                .and_then(|s| {
+                    let st = s.get("stats")?;
+                    Some(
+                        st.get("openTasks").and_then(|v| v.as_u64()).unwrap_or(0)
+                            + st.get("inProgressTasks").and_then(|v| v.as_u64()).unwrap_or(0),
+                    )
+                })
+                .unwrap_or(0)
+        } else {
+            0
+        };
+
         // Subscribe BEFORE writing so we don't miss fast tokens
         let mut rx = pty.subscribe();
         let wrapped = Self::build_freebuff_prompt(&prompt, &a2a_url, &routing_mode);
@@ -231,9 +247,23 @@ impl Orchestrator {
                             break;
                         }
 
+                        let mut a2a_task_added = false;
+                        if !did_escalate && rmode == "auto" && quiet_ticks == 0 && collected.len() > 24 {
+                            if let Ok(snap) = a2a_clone.get_snapshot(a2a_port).await {
+                                if let Some(st) = snap.get("stats") {
+                                    let active_now = st.get("openTasks").and_then(|v| v.as_u64()).unwrap_or(0)
+                                        + st.get("inProgressTasks").and_then(|v| v.as_u64()).unwrap_or(0);
+                                    if active_now > baseline_tasks {
+                                        a2a_task_added = true;
+                                    }
+                                }
+                            }
+                        }
+
                         if !did_escalate
                             && rmode == "auto"
-                            && (collected.contains("STROKE_TEAM:")
+                            && (a2a_task_added
+                                || collected.contains("STROKE_TEAM:")
                                 || collected.contains("board_create_task")
                                 || collected.contains("a2a-hub")
                                 || collected.contains("127.0.0.1:4310"))

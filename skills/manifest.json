@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generatedAt": "2026-12-25T15:46:44.242Z",
+  "generatedAt": "2026-12-25T16:04:08.047Z",
   "count": 403,
   "skills": [
     {
@@ -25,7 +25,7 @@
       "id": "analog-found-footage-horror",
       "name": "analog-found-footage-horror",
       "description": "Analog, VHS, CRT, and found-footage horror aesthetics for Blender shots including camera imperfections and documentary framing.",
-      "category": "Blender",
+      "category": "3D & Art",
       "hasScripts": false,
       "hasRefs": false,
       "sizeBytes": 813
@@ -43,7 +43,7 @@
       "id": "animation",
       "name": "animation",
       "description": "Game-ready animation in Blender including walk/run/idle cycles, combat, mechanical animation, camera animation, constraints, Graph Editor, and NLA workflows via MCP.",
-      "category": "Blender",
+      "category": "3D & Art",
       "hasScripts": false,
       "hasRefs": false,
       "sizeBytes": 3497
@@ -52,7 +52,7 @@
       "id": "animation-quality-gate",
       "name": "animation-quality-gate",
       "description": "Validate Blender animation attempts before accepting them by rendering contact sheets, checking silhouette stability, flicker, framing, subject dominance, layer separation, export compatibility, and motion-design coherence. Use after animation renders or when the user says motion/morph/outside elements look bad.",
-      "category": "Blender",
+      "category": "3D & Art",
       "hasScripts": false,
       "hasRefs": false,
       "sizeBytes": 2940
@@ -61,7 +61,7 @@
       "id": "anime-style",
       "name": "anime-style",
       "description": "Anime and cel-shaded art direction for Blender with hard color breaks, toon shaders, clean silhouettes, and anime proportion language.",
-      "category": "Blender",
+      "category": "3D & Art",
       "hasScripts": false,
       "hasRefs": false,
       "sizeBytes": 2132
@@ -79,7 +79,7 @@
       "id": "api-patterns",
       "name": "api-patterns",
       "description": "API design principles and decision-making. REST vs GraphQL vs tRPC selection, response formats, versioning, pagination.",
-      "category": "UI & Web",
+      "category": "Backend & Infra",
       "hasScripts": true,
       "hasRefs": false,
       "sizeBytes": 2562
@@ -88,7 +88,7 @@
       "id": "api-security-best-practices",
       "name": "api-security-best-practices",
       "description": "Implement secure API design patterns including authentication, authorization, input validation, rate limiting, and protection against common API vulnerabilities",
-      "category": "UI & Web",
+      "category": "Security",
       "hasScripts": false,
       "hasRefs": false,
       "sizeBytes": 23395
@@ -106,7 +106,7 @@
       "id": "archviz",
       "name": "archviz",
       "description": "Architectural visualization in Blender for interiors/exteriors with real-world scale, camera composition, PBR materials, and still/animation delivery via MCP.",
-      "category": "Blender",
+      "category": "3D & Art",
       "hasScripts": false,
       "hasRefs": false,
       "sizeBytes": 1982
@@ -142,7 +142,7 @@
       "id": "backend-architect",
       "name": "backend-architect",
       "description": "Expert backend architect specializing in scalable API design,",
-      "category": "UI & Web",
+      "category": "Backend & Infra",
       "hasScripts": false,
       "hasRefs": false,
       "sizeBytes": 18831
@@ -178,7 +178,7 @@
       "id": "biome-worlds",
       "name": "biome-worlds",
       "description": "Biome and setting art direction for Blender covering underwater, desert, arctic, jungle, underground, and floating-island environments.",
-      "category": "Blender",
+      "category": "3D & Art",
       "hasScripts": false,
       "hasRefs": false,
       "sizeBytes": 579
@@ -223,7 +223,7 @@
       "id": "blender-character-rigging",
       "name": "blender-character-rigging",
       "description": "Character rigging in Blender 5.3 - Rigify metarig fit/generate, bone naming/roll/collections, DEF/MCH/control layers, IK/FK, robust skinning (heat + proxy fallback), weight-painting rules, correctives, engine game skeletons (Unity, Unreal, Roblox R15), rig validation and deformation stress tests. Use for armature, skin",
-      "category": "Roblox",
+      "category": "Blender",
       "hasScripts": true,
       "hasRefs": false,
       "sizeBytes": 6736
@@ -250,7 +250,7 @@
       "id": "blender-creature",
       "name": "blender-creature",
       "description": "Turn reference images of a character, creature, pet or prop into a clean, Roblox-ready 3D model in Blender. Uses a free LOCAL image-to-3D model (Hunyuan3D-2) for the base shape, then cleans, orients, scales and decimates it in the live Blender through the Blender MCP connector, and exports an FBX for Roblox Studio. Use",
-      "category": "Roblox",
+      "category": "Blender",
       "hasScripts": true,
       "hasRefs": false,
       "sizeBytes": 4684
@@ -295,7 +295,7 @@
       "id": "blender-export-pipelines",
       "name": "blender-export-pipelines",
       "description": "Export from Blender 5.3 with verified presets - Roblox (FBX/glTF, cages, R15, SurfaceAppearance), Unity (FBX, Humanoid), Unreal (FBX skeletal, Nanite, UCX), Godot/web (GLB, meshopt/Draco, WebP), USD. Scale/axes, smoothing, tangents, leaf bones, clips, batch export, post-export verification. Use whenever an asset leaves",
-      "category": "Roblox",
+      "category": "Blender",
       "hasScripts": true,
       "hasRefs": true,
       "sizeBytes": 5387
@@ -304,7 +304,7 @@
       "id": "blender-facial-shapekeys",
       "name": "blender-facial-shapekeys",
       "description": "Facial rigs and shape keys in Blender 5.3 - ARKit 52 blendshapes, visemes for lip-sync, sculpting expressions, splitting symmetric shapes into Left/Right, mirroring, corrective and combination shapes, drivers and control rigs, bone+blendshape hybrids, export to engines (Unity, Unreal, Roblox dynamic heads, VRM/web). Us",
-      "category": "Roblox",
+      "category": "Blender",
       "hasScripts": true,
       "hasRefs": false,
       "sizeBytes": 4865
@@ -313,7 +313,7 @@
       "id": "blender-game-optimization",
       "name": "blender-game-optimization",
       "description": "Optimize Blender assets for real-time engines - triangle/material/texture/bone budgets per platform (mobile, Roblox, web, VR, console, PC), LOD chains, decimation modes, mesh cleanup, draw-call reduction (material merging, atlases, trim sheets), instancing, vertex-split costs, collision proxies, texture memory. Use whe",
-      "category": "Roblox",
+      "category": "Blender",
       "hasScripts": true,
       "hasRefs": false,
       "sizeBytes": 6161
@@ -538,7 +538,7 @@
       "id": "blender-workflow-recipes",
       "name": "blender-workflow-recipes",
       "description": "End-to-end Blender 5.3 playbooks chaining the blender-* skills with QA gates - game props (mid-poly, high-to-low), game characters (sculpt/AI mesh to rigged, animated export), Roblox props/accessories/avatars, AI or downloaded asset cleanup, procedural environments, web/AR assets, product turntables, mood/weather shots",
-      "category": "Roblox",
+      "category": "Blender",
       "hasScripts": false,
       "hasRefs": false,
       "sizeBytes": 8173
@@ -547,7 +547,7 @@
       "id": "body-horror-style",
       "name": "body-horror-style",
       "description": "Body horror art direction for Blender focusing on flesh wrongness, mutation, fusion, and visceral material storytelling.",
-      "category": "Blender",
+      "category": "3D & Art",
       "hasScripts": false,
       "hasRefs": false,
       "sizeBytes": 773
@@ -574,7 +574,7 @@
       "id": "brutalist-mood",
       "name": "brutalist-mood",
       "description": "Brutalist and concrete-monument mood direction for Blender architecture and scenes with raw concrete, monumental scale, and austere composition.",
-      "category": "Blender",
+      "category": "3D & Art",
       "hasScripts": false,
       "hasRefs": false,
       "sizeBytes": 569
@@ -583,7 +583,7 @@
       "id": "camera-cinematography",
       "name": "camera-cinematography",
       "description": "Cinematic camera work in Blender including framing, lenses, composition, camera animation, and shot language beyond basic rendering setup via MCP.",
-      "category": "Blender",
+      "category": "3D & Art",
       "hasScripts": false,
       "hasRefs": false,
       "sizeBytes": 2651
@@ -592,7 +592,7 @@
       "id": "cartoon-style",
       "name": "cartoon-style",
       "description": "Cartoon art direction for Blender with squash-stretch readable shapes, bold colors, and graphic silhouettes for games and animation.",
-      "category": "Blender",
+      "category": "3D & Art",
       "hasScripts": false,
       "hasRefs": false,
       "sizeBytes": 1052
@@ -601,7 +601,7 @@
       "id": "character-archetypes",
       "name": "character-archetypes",
       "description": "Character archetype art direction for Blender covering fantasy races, horror creatures, roles (knight, assassin, detective), and body types (mecha, android, chibi, etc.).",
-      "category": "Blender",
+      "category": "3D & Art",
       "hasScripts": false,
       "hasRefs": false,
       "sizeBytes": 857
@@ -610,7 +610,7 @@
       "id": "character-artist",
       "name": "character-artist",
       "description": "AAA character modeling for human anatomy, stylization, facial topology, clothing, hair, and animation-ready meshes. Use for game characters, facial expressions, and production character assets in Blender via MCP.",
-      "category": "Blender",
+      "category": "3D & Art",
       "hasScripts": false,
       "hasRefs": false,
       "sizeBytes": 4123
@@ -619,7 +619,7 @@
       "id": "chibi-style",
       "name": "chibi-style",
       "description": "Chibi and SD proportion art direction for Blender characters with oversized heads, simplified anatomy, and cute silhouette rules.",
-      "category": "Blender",
+      "category": "3D & Art",
       "hasScripts": false,
       "hasRefs": false,
       "sizeBytes": 601
@@ -673,7 +673,7 @@
       "id": "cloth-sim",
       "name": "cloth-sim",
       "description": "Garment blockout, cloth simulation, pin groups, and bake to shape keys or caches for characters and props in Blender via MCP.",
-      "category": "Blender",
+      "category": "3D & Art",
       "hasScripts": false,
       "hasRefs": false,
       "sizeBytes": 2465
@@ -691,7 +691,7 @@
       "id": "collision-proxy",
       "name": "collision-proxy",
       "description": "Collision proxy authoring for games including UCX/UHX naming, convex hulls, capsules, and simple collider meshes in Blender via MCP.",
-      "category": "Blender",
+      "category": "3D & Art",
       "hasScripts": false,
       "hasRefs": false,
       "sizeBytes": 2293
@@ -700,7 +700,7 @@
       "id": "comic-book-style",
       "name": "comic-book-style",
       "description": "Comic book and graphic-novel art direction for Blender with ink-line emphasis, halftone cues, and high-contrast framing.",
-      "category": "Blender",
+      "category": "3D & Art",
       "hasScripts": false,
       "hasRefs": false,
       "sizeBytes": 883
@@ -718,7 +718,7 @@
       "id": "contour-to-mesh",
       "name": "contour-to-mesh",
       "description": "Build Blender mesh surfaces directly from extracted 2D contours/masks instead of approximate primitives. Use for 1:1 mascot/logo reconstruction, exact leaf/petal silhouettes, filled wireframe shapes, shallow bas-relief forms, or when the model outline must match a front template before adding depth.",
-      "category": "Blender",
+      "category": "3D & Art",
       "hasScripts": false,
       "hasRefs": false,
       "sizeBytes": 5376
@@ -727,7 +727,7 @@
       "id": "cosmic-eldritch-horror",
       "name": "cosmic-eldritch-horror",
       "description": "Cosmic, eldritch, and Lovecraftian horror art direction for Blender with non-Euclidean cues, impossible scale, and incomprehensible forms.",
-      "category": "Blender",
+      "category": "3D & Art",
       "hasScripts": false,
       "hasRefs": false,
       "sizeBytes": 826
@@ -745,7 +745,7 @@
       "id": "cozy-wholesome-mood",
       "name": "cozy-wholesome-mood",
       "description": "Cozy, cute, wholesome, relaxing, and peaceful mood direction for Blender assets and scenes.",
-      "category": "Blender",
+      "category": "3D & Art",
       "hasScripts": false,
       "hasRefs": false,
       "sizeBytes": 652
@@ -763,7 +763,7 @@
       "id": "creature-artist",
       "name": "creature-artist",
       "description": "AAA creature modeling for fantasy, aliens, monsters, and organic creature design with believable anatomy and movement. Use for creature blockouts, muscle flow, bone structure, and animation-ready creature assets in Blender via MCP.",
-      "category": "Blender",
+      "category": "3D & Art",
       "hasScripts": false,
       "hasRefs": false,
       "sizeBytes": 4109
@@ -772,7 +772,7 @@
       "id": "dark-gritty-mood",
       "name": "dark-gritty-mood",
       "description": "Dark, grim, gritty, rusty, abandoned, decayed, industrial, lonely, and melancholic mood direction for Blender.",
-      "category": "Blender",
+      "category": "3D & Art",
       "hasScripts": false,
       "hasRefs": false,
       "sizeBytes": 567
@@ -790,7 +790,7 @@
       "id": "docker-expert",
       "name": "docker-expert",
       "description": "Docker containerization expert with deep knowledge of multi-stage builds, image optimization, container security, Docker Compose orchestration, and production deployment patterns. Use PROACTIVELY f...",
-      "category": "Security",
+      "category": "Backend & Infra",
       "hasScripts": false,
       "hasRefs": false,
       "sizeBytes": 14057
@@ -799,7 +799,7 @@
       "id": "dream-surreal-mood",
       "name": "dream-surreal-mood",
       "description": "Dreamlike, surreal, mysterious, mystical, hopeful, and chaotic mood direction for Blender scenes.",
-      "category": "Blender",
+      "category": "3D & Art",
       "hasScripts": false,
       "hasRefs": false,
       "sizeBytes": 519
@@ -808,7 +808,7 @@
       "id": "dream-weirdcore-style",
       "name": "dream-weirdcore-style",
       "description": "Dreamcore, weirdcore, and traumacore-inspired art direction for Blender with nostalgic wrongness, liminal nostalgia, and surreal childhood spaces.",
-      "category": "Blender",
+      "category": "3D & Art",
       "hasScripts": false,
       "hasRefs": false,
       "sizeBytes": 789
@@ -844,7 +844,7 @@
       "id": "fantasy-worlds",
       "name": "fantasy-worlds",
       "description": "Fantasy world-building art direction for Blender covering medieval, high fantasy, dark fantasy, and urban fantasy asset language.",
-      "category": "Blender",
+      "category": "3D & Art",
       "hasScripts": false,
       "hasRefs": false,
       "sizeBytes": 809
@@ -862,7 +862,7 @@
       "id": "fit-repair-optimizer",
       "name": "fit-repair-optimizer",
       "description": "Turn multiview fit reports into a sequential or parallel repair queue for aligning Blender products to source-of-truth templates. Use after validation shows disalignment, when the agent must iteratively fix wireframe, texture, lighting, or projection mismatches, and when skill gaps should trigger self-refinement before",
-      "category": "Blender",
+      "category": "3D & Art",
       "hasScripts": false,
       "hasRefs": false,
       "sizeBytes": 4053
@@ -871,7 +871,7 @@
       "id": "folk-horror-style",
       "name": "folk-horror-style",
       "description": "Folk horror art direction for Blender with rural ritual uncanny, pastoral daylight dread, and community-wrongness storytelling.",
-      "category": "Blender",
+      "category": "3D & Art",
       "hasScripts": false,
       "hasRefs": false,
       "sizeBytes": 741
@@ -898,7 +898,7 @@
       "id": "frontend-security-coder",
       "name": "frontend-security-coder",
       "description": "Expert in secure frontend coding practices specializing in XSS",
-      "category": "UI & Web",
+      "category": "Security",
       "hasScripts": false,
       "hasRefs": false,
       "sizeBytes": 11460
@@ -907,7 +907,7 @@
       "id": "frutiger-aero-style",
       "name": "frutiger-aero-style",
       "description": "Frutiger Aero art direction for Blender with glossy skeuomorphism, aqua UI cues, nature-tech optimism, and mid-2000s futurism.",
-      "category": "Blender",
+      "category": "UI & Web",
       "hasScripts": false,
       "hasRefs": false,
       "sizeBytes": 570
@@ -1096,7 +1096,7 @@
       "id": "game-development",
       "name": "game-development",
       "description": "Game development orchestrator. Routes to platform-specific skills based on project needs.",
-      "category": "Workflow & AI",
+      "category": "Game Design",
       "hasScripts": false,
       "hasRefs": false,
       "sizeBytes": 4681
@@ -1105,7 +1105,7 @@
       "id": "genre-action-combat",
       "name": "genre-action-combat",
       "description": "Art direction for action, hack-and-slash, beat 'em up, and fighting-game readable combat spaces and prop language in Blender.",
-      "category": "Blender",
+      "category": "Game Design",
       "hasScripts": false,
       "hasRefs": false,
       "sizeBytes": 586
@@ -1114,7 +1114,7 @@
       "id": "genre-card-party-idle",
       "name": "genre-card-party-idle",
       "description": "Art direction for card games, deck builders, party games, idle/incremental, educational, and rhythm game presentational spaces in Blender.",
-      "category": "Blender",
+      "category": "Game Design",
       "hasScripts": false,
       "hasRefs": false,
       "sizeBytes": 626
@@ -1123,7 +1123,7 @@
       "id": "genre-metroidvania-roguelike",
       "name": "genre-metroidvania-roguelike",
       "description": "Art direction for metroidvania, roguelike, and roguelite games in Blender with biome gates, room modules, and run-readable props.",
-      "category": "Blender",
+      "category": "Game Design",
       "hasScripts": false,
       "hasRefs": false,
       "sizeBytes": 586
@@ -1132,7 +1132,7 @@
       "id": "genre-narrative-vn",
       "name": "genre-narrative-vn",
       "description": "Art direction for visual novel, interactive movie, walking simulator, and story-driven presentation spaces in Blender.",
-      "category": "Blender",
+      "category": "Game Design",
       "hasScripts": false,
       "hasRefs": false,
       "sizeBytes": 588
@@ -1141,7 +1141,7 @@
       "id": "genre-open-world-sandbox",
       "name": "genre-open-world-sandbox",
       "description": "Art direction for open world and sandbox games in Blender with biome landmarks, traversable scale, and discovery props.",
-      "category": "Blender",
+      "category": "Game Design",
       "hasScripts": false,
       "hasRefs": false,
       "sizeBytes": 595
@@ -1150,7 +1150,7 @@
       "id": "genre-puzzle-platformer",
       "name": "genre-puzzle-platformer",
       "description": "Art direction for puzzle and platformer games in Blender with readable interactables, jump volumes, and clear hazard language.",
-      "category": "Blender",
+      "category": "Game Design",
       "hasScripts": false,
       "hasRefs": false,
       "sizeBytes": 562
@@ -1159,7 +1159,7 @@
       "id": "genre-racing-sports",
       "name": "genre-racing-sports",
       "description": "Art direction for racing and sports games in Blender with track landmarks, stadium kits, and high-speed readability.",
-      "category": "Blender",
+      "category": "Game Design",
       "hasScripts": false,
       "hasRefs": false,
       "sizeBytes": 548
@@ -1168,7 +1168,7 @@
       "id": "genre-rpg",
       "name": "genre-rpg",
       "description": "Art direction for RPG, JRPG, CRPG, ARPG, and MMORPG worlds in Blender including loot rarity reads and region identity.",
-      "category": "Blender",
+      "category": "Game Design",
       "hasScripts": false,
       "hasRefs": false,
       "sizeBytes": 545
@@ -1177,7 +1177,7 @@
       "id": "genre-shooter",
       "name": "genre-shooter",
       "description": "Art direction for FPS, TPS, shooter, battle royale, and extraction-shooter maps and props in Blender with sightline and cover language.",
-      "category": "Blender",
+      "category": "Game Design",
       "hasScripts": false,
       "hasRefs": false,
       "sizeBytes": 592
@@ -1186,7 +1186,7 @@
       "id": "genre-soulslike",
       "name": "genre-soulslike",
       "description": "Art direction for soulslike games in Blender with monumental melancholy spaces, fog gates, bonfire landmarks, and lethal readability.",
-      "category": "Blender",
+      "category": "Game Design",
       "hasScripts": false,
       "hasRefs": false,
       "sizeBytes": 609
@@ -1195,7 +1195,7 @@
       "id": "genre-stealth",
       "name": "genre-stealth",
       "description": "Art direction for stealth-game spaces in Blender with shadow volumes, patrol-friendly layouts, and concealment materials.",
-      "category": "Blender",
+      "category": "Game Design",
       "hasScripts": false,
       "hasRefs": false,
       "sizeBytes": 522
@@ -1204,7 +1204,7 @@
       "id": "genre-strategy-sim",
       "name": "genre-strategy-sim",
       "description": "Art direction for strategy, RTS, turn-based strategy, tower defense, MOBA, city builder, colony sim, and simulation games in Blender.",
-      "category": "Blender",
+      "category": "Game Design",
       "hasScripts": false,
       "hasRefs": false,
       "sizeBytes": 640
@@ -1213,7 +1213,7 @@
       "id": "genre-survival",
       "name": "genre-survival",
       "description": "Art direction for survival and survival-horror gameplay spaces in Blender emphasizing resource props, crafting readability, and tension routes.",
-      "category": "Blender",
+      "category": "Game Design",
       "hasScripts": false,
       "hasRefs": false,
       "sizeBytes": 579
@@ -1231,7 +1231,7 @@
       "id": "godot-export",
       "name": "godot-export",
       "description": "Godot-specific Blender export favoring GLTF/GLB with correct scale, materials, animation clips, and collision shapes via MCP.",
-      "category": "Blender",
+      "category": "Engines",
       "hasScripts": false,
       "hasRefs": false,
       "sizeBytes": 1890
@@ -1258,7 +1258,7 @@
       "id": "hair-groom",
       "name": "hair-groom",
       "description": "Hair and fur grooming in Blender using curves, particle hair, geometry nodes, and game hair-card workflows. Use for characters, creatures, and real-time hair cards via MCP.",
-      "category": "Blender",
+      "category": "3D & Art",
       "hasScripts": false,
       "hasRefs": false,
       "sizeBytes": 2620
@@ -1267,7 +1267,7 @@
       "id": "hand-painted-style",
       "name": "hand-painted-style",
       "description": "Hand-painted texture art direction for Blender with brushwork albedo, soft value transitions, and stylized PBR restraint.",
-      "category": "Blender",
+      "category": "3D & Art",
       "hasScripts": false,
       "hasRefs": false,
       "sizeBytes": 712
@@ -1276,7 +1276,7 @@
       "id": "handoff",
       "name": "handoff",
       "description": "Compact the current conversation into a durable handoff document for another agent or future session to pick up. Use when the user says \"handoff\", \"handoff to /prototype\", \"summarize for next session\", \"another agent should continue\", or when switching skills/sessions after substantial context has accumulated.",
-      "category": "UI & Web",
+      "category": "Workflow & AI",
       "hasScripts": false,
       "hasRefs": false,
       "sizeBytes": 2937
@@ -1312,7 +1312,7 @@
       "id": "horror-style",
       "name": "horror-style",
       "description": "Psychological horror art direction for Blender assets inspired by Silent Hill, Resident Evil, Chilla's Art, Fear to Fathom, and Iron Lung. Use for sparse industrial environments, analog aesthetics, and tension-driven lighting.",
-      "category": "Blender",
+      "category": "3D & Art",
       "hasScripts": false,
       "hasRefs": false,
       "sizeBytes": 5030
@@ -1321,7 +1321,7 @@
       "id": "indie-horror-aesthetics",
       "name": "indie-horror-aesthetics",
       "description": "Indie horror aesthetic pack for Blender covering Silent Hill, Fear to Fathom, Puppet Combo, corporate horror, cabin/forest/hospital horror, and related looks.",
-      "category": "Blender",
+      "category": "3D & Art",
       "hasScripts": false,
       "hasRefs": false,
       "sizeBytes": 843
@@ -1330,7 +1330,7 @@
       "id": "intelfy-vfx",
       "name": "intelfy-vfx",
       "description": "Search and retrieve the NAAG Studio VFX library, preview effects, and integrate verified native 3D effects and particle flipbooks into Roblox games with Studio or Rojo. Use for existing effects such as combat hits, atmospheric loops, explosions, and trails. For authoring original renders use a creation workflow instead",
-      "category": "Roblox",
+      "category": "3D & Art",
       "hasScripts": true,
       "hasRefs": true,
       "sizeBytes": 7301
@@ -1339,7 +1339,7 @@
       "id": "isometric-style",
       "name": "isometric-style",
       "description": "Isometric and strategy-game art direction for Blender including diorama framing, true-iso camera setup, readable silhouettes, and tile asset rules.",
-      "category": "Blender",
+      "category": "Game Design",
       "hasScripts": false,
       "hasRefs": false,
       "sizeBytes": 2006
@@ -1357,7 +1357,7 @@
       "id": "landmark-fit-repair",
       "name": "landmark-fit-repair",
       "description": "Validate and repair source-locked Blender models using named landmarks such as leaf tips, shell corners, eyes, smile, rim thickness, aura center/radius, and view-specific depth markers. Use when bbox/IoU is insufficient and the model must align to templates at designed feature points.",
-      "category": "Blender",
+      "category": "3D & Art",
       "hasScripts": false,
       "hasRefs": false,
       "sizeBytes": 2831
@@ -1375,7 +1375,7 @@
       "id": "lighting",
       "name": "lighting",
       "description": "Cinematic and game lighting in Blender including three-point lighting, HDRI, horror lighting, volumetrics, rim lighting, and mood-driven illumination. Use for look development and scene atmosphere via MCP.",
-      "category": "Blender",
+      "category": "3D & Art",
       "hasScripts": false,
       "hasRefs": false,
       "sizeBytes": 3688
@@ -1384,7 +1384,7 @@
       "id": "liminal-space-style",
       "name": "liminal-space-style",
       "description": "Liminal space and Backrooms art direction for Blender with empty transitional architecture, wrong familiarity, and endless repetition.",
-      "category": "Blender",
+      "category": "3D & Art",
       "hasScripts": false,
       "hasRefs": false,
       "sizeBytes": 891
@@ -1393,7 +1393,7 @@
       "id": "lod-pipeline",
       "name": "lod-pipeline",
       "description": "Dedicated LOD generation, naming, screen-size targets, and validation for game meshes in Blender via MCP.",
-      "category": "Blender",
+      "category": "3D & Art",
       "hasScripts": false,
       "hasRefs": false,
       "sizeBytes": 2327
@@ -1402,7 +1402,7 @@
       "id": "lookdev",
       "name": "lookdev",
       "description": "Look development loop for Blender assets combining materials, lighting, camera, and screenshot comparison until shading reads correctly via MCP.",
-      "category": "Blender",
+      "category": "3D & Art",
       "hasScripts": false,
       "hasRefs": false,
       "sizeBytes": 1995
@@ -1411,7 +1411,7 @@
       "id": "lowpoly-style",
       "name": "lowpoly-style",
       "description": "Low-poly art direction for Blender inspired by PS1/PS2, Lethal Company, Mouthwashing, and Fear to Fathom. Use for readable silhouettes, minimal polygons, simple materials, and strong atmosphere.",
-      "category": "Blender",
+      "category": "3D & Art",
       "hasScripts": false,
       "hasRefs": false,
       "sizeBytes": 3805
@@ -1420,7 +1420,7 @@
       "id": "make-anim",
       "name": "make-anim",
       "description": "Makes a finished Roblox character animation (R6 or R15) with Blender or straight in Roblox Studio, from a reference clip, GIF or screenshots or from a description, checks it frame by frame and gets it playing in Studio (method by fwjelaa, FWJ STUDIOS). Use when the user sends or names a reference of a move (video, GIF,",
-      "category": "Roblox",
+      "category": "Game Design",
       "hasScripts": false,
       "hasRefs": false,
       "sizeBytes": 1839
@@ -1429,7 +1429,7 @@
       "id": "make-cutscene",
       "name": "make-cutscene",
       "description": "Author and validate Roblox movie-style story cutscenes, simple intros, and awakenings from video, panels, or words. Use for /make-cutscene, walk-in scenes, NPC dialogue, or power-ups. Uses the bundled kit, sibling make-anim, Blender and Studio, with R15/R6 review. Method by fwjelaa (FWJ STUDIOS).",
-      "category": "Roblox",
+      "category": "Game Design",
       "hasScripts": false,
       "hasRefs": false,
       "sizeBytes": 9046
@@ -1438,7 +1438,7 @@
       "id": "make-map",
       "name": "make-map",
       "description": "Builds a finished, walkable Roblox map in the open Roblox Studio place: stylized blocky simulator maps (\"lift a ___\" style), backrooms/liminal spaces, super-realistic abandoned horror houses at night (scanned CC0 props, PBR materials), and realistic nature (terrain valleys, lakes, generated trees, HDRI skies). It build",
-      "category": "Roblox",
+      "category": "Game Design",
       "hasScripts": false,
       "hasRefs": false,
       "sizeBytes": 2622
@@ -1447,7 +1447,7 @@
       "id": "make-model",
       "name": "make-model",
       "description": "Turns a reference picture into a polished, textured Roblox model built in Blender (method by fwjelaa, FWJ STUDIOS). Use when the user sends, attaches or names a picture of a character or prop and wants a 3D model, a Roblox model or \"this made in Blender\", or types /make-model. For a model described only in words, with ",
-      "category": "Roblox",
+      "category": "Game Design",
       "hasScripts": false,
       "hasRefs": false,
       "sizeBytes": 1846
@@ -1456,7 +1456,7 @@
       "id": "manga-style",
       "name": "manga-style",
       "description": "Manga-inspired art direction for Blender emphasizing monochrome value design, speed lines, screentone feel, and manga panel staging.",
-      "category": "Blender",
+      "category": "3D & Art",
       "hasScripts": false,
       "hasRefs": false,
       "sizeBytes": 852
@@ -1465,7 +1465,7 @@
       "id": "mascot-logo-reconstruction",
       "name": "mascot-logo-reconstruction",
       "description": "Orchestrate a fail-gated, source-locked Blender reconstruction of mascots, logos, brand avatars, and stylized flat characters from wireframes, texture packs, and orthographic views. Use when the user requires a 1:1 brand/model match rather than a plausible stylized interpretation.",
-      "category": "Blender",
+      "category": "3D & Art",
       "hasScripts": false,
       "hasRefs": false,
       "sizeBytes": 4370
@@ -1474,7 +1474,7 @@
       "id": "mascot-puppet-horror",
       "name": "mascot-puppet-horror",
       "description": "Mascot and puppet horror art direction for Blender with cheerful brand characters made wrong, felt/foam materials, and uncanny performance.",
-      "category": "Blender",
+      "category": "3D & Art",
       "hasScripts": false,
       "hasRefs": false,
       "sizeBytes": 842
@@ -1492,7 +1492,7 @@
       "id": "minimalist-style",
       "name": "minimalist-style",
       "description": "Minimalist and abstract-leaning art direction for Blender with reduced forms, limited palettes, and negative space.",
-      "category": "Blender",
+      "category": "3D & Art",
       "hasScripts": false,
       "hasRefs": false,
       "sizeBytes": 645
@@ -1501,7 +1501,7 @@
       "id": "multiview-constraint-solver",
       "name": "multiview-constraint-solver",
       "description": "Determine whether front/side/back/top reference templates can be satisfied by one rigid 3D Blender model, choose a canonical source policy, and emit constraints before rebuilding. Use when multiview bboxes, silhouettes, part counts, or depth ratios contradict each other.",
-      "category": "Blender",
+      "category": "3D & Art",
       "hasScripts": false,
       "hasRefs": false,
       "sizeBytes": 2535
@@ -1510,7 +1510,7 @@
       "id": "multiview-fit-loop",
       "name": "multiview-fit-loop",
       "description": "Closed-loop compare-adjust-repeat workflow for fitting Blender models to supplied front/side/back/top templates and originals. Use when the user asks to compare the product to templates/originals and adjust until it fits across all dimensions, or when all views must pass measurable bbox/centroid/silhouette/edge validat",
-      "category": "Blender",
+      "category": "3D & Art",
       "hasScripts": false,
       "hasRefs": false,
       "sizeBytes": 3487
@@ -1519,7 +1519,7 @@
       "id": "neon-retrofuturism",
       "name": "neon-retrofuturism",
       "description": "Neon, vaporwave, synthwave, and retrofuturistic mood/art direction for Blender with grid horizons, chrome, and dusk palettes.",
-      "category": "Blender",
+      "category": "3D & Art",
       "hasScripts": false,
       "hasRefs": false,
       "sizeBytes": 563
@@ -1528,7 +1528,7 @@
       "id": "nextjs-best-practices",
       "name": "nextjs-best-practices",
       "description": "Next.js App Router principles. Server Components, data fetching, routing patterns.",
-      "category": "UI & Web",
+      "category": "Workflow & AI",
       "hasScripts": false,
       "hasRefs": false,
       "sizeBytes": 3757
@@ -1537,7 +1537,7 @@
       "id": "nodejs-backend-patterns",
       "name": "nodejs-backend-patterns",
       "description": "Build production-ready Node.js backend services with Express/Fastify, implementing middleware patterns, error handling, authentication, database integration, and API design best practices. Use when creating Node.js servers, REST APIs, GraphQL backends, or microservices architectures.",
-      "category": "UI & Web",
+      "category": "Backend & Infra",
       "hasScripts": false,
       "hasRefs": false,
       "sizeBytes": 1395
@@ -1546,7 +1546,7 @@
       "id": "nodejs-best-practices",
       "name": "nodejs-best-practices",
       "description": "Node.js development principles and decision-making. Framework selection, async patterns, security, and architecture. Teaches thinking, not copying.",
-      "category": "Security",
+      "category": "Workflow & AI",
       "hasScripts": false,
       "hasRefs": false,
       "sizeBytes": 8023
@@ -1555,7 +1555,7 @@
       "id": "noir-style",
       "name": "noir-style",
       "description": "Noir art direction for Blender with high-contrast lighting, wet streets, silhouettes, and monochrome or limited-color grading.",
-      "category": "Blender",
+      "category": "3D & Art",
       "hasScripts": false,
       "hasRefs": false,
       "sizeBytes": 706
@@ -1564,7 +1564,7 @@
       "id": "orbital-hud-motion",
       "name": "orbital-hud-motion",
       "description": "Create tasteful circular/orbital HUD and aura animations around a Blender subject using source-derived arcs, dots, dashes, opacity, parallax, and restrained motion. Use when decorative circles, halos, orbit markers, scanner rings, or HUD effects must correlate with a logo/mascot rather than looking like random oversize",
-      "category": "Blender",
+      "category": "UI & Web",
       "hasScripts": false,
       "hasRefs": false,
       "sizeBytes": 3124
@@ -1573,7 +1573,7 @@
       "id": "orthographic-registration",
       "name": "orthographic-registration",
       "description": "Register front, side, back, and top orthographic reference views into a shared Blender coordinate contract. Use when a 3D model must match multi-view wireframes/templates, when side/back/top silhouettes are off, or before adding depth to a front-locked contour model.",
-      "category": "Blender",
+      "category": "3D & Art",
       "hasScripts": false,
       "hasRefs": false,
       "sizeBytes": 2807
@@ -1582,7 +1582,7 @@
       "id": "painterly-style",
       "name": "painterly-style",
       "description": "Painterly art direction spanning watercolor and oil-painting looks for Blender using soft edges, pigment texture, and illustrative lighting.",
-      "category": "Blender",
+      "category": "3D & Art",
       "hasScripts": false,
       "hasRefs": false,
       "sizeBytes": 820
@@ -1591,7 +1591,7 @@
       "id": "physics-sim",
       "name": "physics-sim",
       "description": "Rigid body, soft body, and destruction setups in Blender including constraints, cell fracture debris, and baked caches via MCP.",
-      "category": "Blender",
+      "category": "3D & Art",
       "hasScripts": false,
       "hasRefs": false,
       "sizeBytes": 2482
@@ -1600,7 +1600,7 @@
       "id": "pixel-art-style",
       "name": "pixel-art-style",
       "description": "Pixel-art and texel-constrained art direction for Blender assets destined for pixel rendering, low-res textures, or HD-2D-adjacent pixel reads.",
-      "category": "Blender",
+      "category": "Game Design",
       "hasScripts": false,
       "hasRefs": false,
       "sizeBytes": 834
@@ -1609,7 +1609,7 @@
       "id": "playwright-skill",
       "name": "playwright-skill",
       "description": "Complete browser automation with Playwright. Auto-detects dev servers, writes clean test scripts to /tmp. Test pages, fill forms, take screenshots, check responsive design, validate UX, test login ...",
-      "category": "UI & Web",
+      "category": "Workflow & AI",
       "hasScripts": false,
       "hasRefs": false,
       "sizeBytes": 13871
@@ -1618,7 +1618,7 @@
       "id": "postgresql",
       "name": "postgresql",
       "description": "Design a PostgreSQL-specific schema. Covers best-practices, data types, indexing, constraints, performance patterns, and advanced features",
-      "category": "UI & Web",
+      "category": "Workflow & AI",
       "hasScripts": false,
       "hasRefs": false,
       "sizeBytes": 16864
@@ -1627,7 +1627,7 @@
       "id": "prisma-expert",
       "name": "prisma-expert",
       "description": "Prisma ORM expert for schema design, migrations, query optimization, relations modeling, and database operations. Use PROACTIVELY for Prisma schema issues, migration problems, query performance, re...",
-      "category": "UI & Web",
+      "category": "Backend & Infra",
       "hasScripts": false,
       "hasRefs": false,
       "sizeBytes": 10340
@@ -1654,7 +1654,7 @@
       "id": "psx-horror-style",
       "name": "psx-horror-style",
       "description": "PS1/PSX-era horror art direction combining low-poly affine textures, limited color depth, fog, and psychological horror staging for Blender assets.",
-      "category": "Blender",
+      "category": "3D & Art",
       "hasScripts": false,
       "hasRefs": false,
       "sizeBytes": 2369
@@ -1699,7 +1699,7 @@
       "id": "quality-score",
       "name": "quality-score",
       "description": "Score generated models, animations, UI, systems, worlds or VFX 0-10 on fwjelaa rubrics (min 8.5), only when a score is asked for or for asset-pipeline work.",
-      "category": "3D & Art",
+      "category": "Workflow & AI",
       "hasScripts": false,
       "hasRefs": false,
       "sizeBytes": 4295
@@ -1717,7 +1717,7 @@
       "id": "realistic-style",
       "name": "realistic-style",
       "description": "Photorealistic AAA art direction for Blender including photogrammetry cleanup, real-world scale, high-poly workflows, PBR accuracy, and scan optimization. Use for cinematic and AAA game realism.",
-      "category": "Blender",
+      "category": "3D & Art",
       "hasScripts": false,
       "hasRefs": false,
       "sizeBytes": 4093
@@ -1753,7 +1753,7 @@
       "id": "rendering",
       "name": "rendering",
       "description": "Blender rendering with Cycles and Eevee including sampling, denoising, camera setup, render passes, color management, and render optimization. Use for final output and look validation via MCP.",
-      "category": "Blender",
+      "category": "3D & Art",
       "hasScripts": false,
       "hasRefs": false,
       "sizeBytes": 4695
@@ -1771,7 +1771,7 @@
       "id": "retro-16bit-style",
       "name": "retro-16bit-style",
       "description": "Retro 16-bit art direction for Blender-assisted SNES/Genesis-era color richness, dither cues, and sprite-like clarity.",
-      "category": "Blender",
+      "category": "Game Design",
       "hasScripts": false,
       "hasRefs": false,
       "sizeBytes": 518
@@ -1780,7 +1780,7 @@
       "id": "retro-8bit-style",
       "name": "retro-8bit-style",
       "description": "Retro 8-bit art direction for Blender-assisted pixel/low-res aesthetics inspired by NES-era constraints.",
-      "category": "Blender",
+      "category": "Game Design",
       "hasScripts": false,
       "hasRefs": false,
       "sizeBytes": 596
@@ -1789,7 +1789,7 @@
       "id": "rigging",
       "name": "rigging",
       "description": "Production rigging in Blender with armatures, IK/FK, constraints, weight painting, mechanical rigs, facial rigs, and drivers. Use before animation on deforming assets via MCP.",
-      "category": "Blender",
+      "category": "3D & Art",
       "hasScripts": false,
       "hasRefs": false,
       "sizeBytes": 3727
@@ -2581,7 +2581,7 @@
       "id": "scenario-asset-analysis",
       "name": "scenario-asset-analysis",
       "description": "Use when finished Scenario assets have to give something back: a caption for a dataset or alt text, a reusable style description, a verdict against a brief, a canny, depth, pose, or segmentation control map for the next model, or the asset itself found again by text, tags, or visual similarity and filed into a collecti",
-      "category": "UI & Web",
+      "category": "Workflow & AI",
       "hasScripts": false,
       "hasRefs": false,
       "sizeBytes": 8599
@@ -2626,7 +2626,7 @@
       "id": "scenario-blender-export",
       "name": "scenario-blender-export",
       "description": "Use when exporting a model, character or animation from Blender to a game engine, the web or a 3D printer: FBX, glTF/GLB, USD/USDZ or STL for Unity, Unreal Engine, Godot, Roblox, three.js or Apple AR Quick Look. Also when an export arrives at the wrong scale (100x, 0.01), rotated 90 degrees, facing backwards, with extr",
-      "category": "Roblox",
+      "category": "Blender",
       "hasScripts": false,
       "hasRefs": false,
       "sizeBytes": 13835
@@ -2878,7 +2878,7 @@
       "id": "sci-fi-punk-worlds",
       "name": "sci-fi-punk-worlds",
       "description": "Sci-fi and punk world art direction for Blender including hard sci-fi, space, cyberpunk, steampunk, dieselpunk, atompunk, solarpunk, biopunk, and clockpunk.",
-      "category": "Blender",
+      "category": "3D & Art",
       "hasScripts": false,
       "hasRefs": false,
       "sizeBytes": 794
@@ -2941,7 +2941,7 @@
       "id": "set-dressing",
       "name": "set-dressing",
       "description": "Set dressing and environmental storytelling placement for interiors and exteriors using prop density, narrative clusters, and readability rules via MCP.",
-      "category": "3D & Art",
+      "category": "Workflow & AI",
       "hasScripts": false,
       "hasRefs": false,
       "sizeBytes": 2025
@@ -2959,7 +2959,7 @@
       "id": "source-part-segmentation",
       "name": "source-part-segmentation",
       "description": "Segment overlapping visual parts from source images, wireframes, texture atlases, and decals before mesh reconstruction. Use when a mascot/logo/template contains touching or overlapping components and exact structural part masks are needed before contour-to-mesh, UV fitting, or landmark repair.",
-      "category": "3D & Art",
+      "category": "Workflow & AI",
       "hasScripts": false,
       "hasRefs": false,
       "sizeBytes": 3784
@@ -2977,7 +2977,7 @@
       "id": "sql-optimization-patterns",
       "name": "sql-optimization-patterns",
       "description": "Master SQL query optimization, indexing strategies, and EXPLAIN analysis to dramatically improve database performance and eliminate slow queries. Use when debugging slow queries, designing database schemas, or optimizing application performance.",
-      "category": "Security",
+      "category": "Workflow & AI",
       "hasScripts": false,
       "hasRefs": false,
       "sizeBytes": 1266
@@ -2986,7 +2986,7 @@
       "id": "stop-motion-craft-style",
       "name": "stop-motion-craft-style",
       "description": "Stop-motion and craft aesthetics for Blender including claymation, paper craft, and handmade physical-material cues.",
-      "category": "Blender",
+      "category": "3D & Art",
       "hasScripts": false,
       "hasRefs": false,
       "sizeBytes": 836
@@ -3013,7 +3013,7 @@
       "id": "stylized-style",
       "name": "stylized-style",
       "description": "Stylized art direction for Blender with shape language, exaggeration, color harmony, NPR rendering, and hand-painted asset workflows. Use for non-photorealistic game and animation projects.",
-      "category": "Blender",
+      "category": "3D & Art",
       "hasScripts": false,
       "hasRefs": false,
       "sizeBytes": 4380
@@ -3301,7 +3301,7 @@
       "id": "texture-state-animation",
       "name": "texture-state-animation",
       "description": "Design and validate texture-state transitions for Blender animations without ugly whole-image crossfades, texture popping, misregistered morphs, or target-engine-incompatible Python-only swaps. Use when animating between multiple source textures, mascot/logo states, style states, lightmaps, decals, or UI skins.",
-      "category": "Blender",
+      "category": "3D & Art",
       "hasScripts": false,
       "hasRefs": false,
       "sizeBytes": 3726
@@ -3310,7 +3310,7 @@
       "id": "texture-workflow",
       "name": "texture-workflow",
       "description": "Production texture workflow for atlases, baking AO/curvature/normal/roughness maps, decals, and texture memory optimization. Use for game-ready texture pipelines in Blender via MCP.",
-      "category": "Blender",
+      "category": "3D & Art",
       "hasScripts": false,
       "hasRefs": false,
       "sizeBytes": 4002
@@ -3319,7 +3319,7 @@
       "id": "threat-modeling-expert",
       "name": "threat-modeling-expert",
       "description": "Expert in threat modeling methodologies, security architecture review, and risk assessment. Masters STRIDE, PASTA, attack trees, and security requirement extraction. Use for security architecture reviews, threat identification, and secure-by-design planning.",
-      "category": "UI & Web",
+      "category": "Security",
       "hasScripts": false,
       "hasRefs": false,
       "sizeBytes": 2037
@@ -3328,7 +3328,7 @@
       "id": "threejs-skills",
       "name": "threejs-skills",
       "description": "Create 3D scenes, interactive experiences, and visual effects using Three.js. Use when user requests 3D graphics, WebGL experiences, 3D visualizations, animations, or interactive 3D elements.",
-      "category": "Workflow & AI",
+      "category": "Engines",
       "hasScripts": false,
       "hasRefs": false,
       "sizeBytes": 16970
@@ -3409,7 +3409,7 @@
       "id": "unity-export",
       "name": "unity-export",
       "description": "Unity-specific Blender export for scale, axis, materials, humanoid/generic rigs, LODs, and collision import via MCP.",
-      "category": "Blender",
+      "category": "Engines",
       "hasScripts": false,
       "hasRefs": false,
       "sizeBytes": 2405
@@ -3445,7 +3445,7 @@
       "id": "unreal-export",
       "name": "unreal-export",
       "description": "Unreal Engine-specific Blender export for FBX scale, LODs, UCX collision, sockets, materials, and skeletal mesh workflows via MCP.",
-      "category": "Blender",
+      "category": "Engines",
       "hasScripts": false,
       "hasRefs": false,
       "sizeBytes": 2448
@@ -3454,7 +3454,7 @@
       "id": "uv-package-manager",
       "name": "uv-package-manager",
       "description": "Master the uv package manager for fast Python dependency management, virtual environments, and modern Python project workflows. Use when setting up Python projects, managing dependencies, or optimizing Python development workflows with uv.",
-      "category": "3D & Art",
+      "category": "Backend & Infra",
       "hasScripts": false,
       "hasRefs": false,
       "sizeBytes": 1397
@@ -3463,7 +3463,7 @@
       "id": "uv-workflow",
       "name": "uv-workflow",
       "description": "Production UV unwrapping for seam placement, UV packing, texel density, UDIM, lightmap UVs, and modular UV layouts. Use when preparing meshes for texturing and engine export in Blender via MCP.",
-      "category": "Blender",
+      "category": "3D & Art",
       "hasScripts": false,
       "hasRefs": false,
       "sizeBytes": 4216
@@ -3472,7 +3472,7 @@
       "id": "vector-style",
       "name": "vector-style",
       "description": "Vector-clean art direction for Blender with flat fills, sharp silhouettes, and UI-like graphic clarity.",
-      "category": "Blender",
+      "category": "3D & Art",
       "hasScripts": false,
       "hasRefs": false,
       "sizeBytes": 500
@@ -3481,7 +3481,7 @@
       "id": "vegetation-artist",
       "name": "vegetation-artist",
       "description": "Vegetation and foliage authoring for Blender including trees, plants, grass cards, canopy LODs, and game-friendly leaf atlases via MCP.",
-      "category": "Blender",
+      "category": "3D & Art",
       "hasScripts": false,
       "hasRefs": false,
       "sizeBytes": 1972
@@ -3490,7 +3490,7 @@
       "id": "vehicle-artist",
       "name": "vehicle-artist",
       "description": "Dedicated vehicle modeling for cars, trucks, aircraft, ships, boats, mechs, and transit assets with proportion, panel flow, and game LOD awareness in Blender via MCP.",
-      "category": "Blender",
+      "category": "3D & Art",
       "hasScripts": false,
       "hasRefs": false,
       "sizeBytes": 2963
@@ -3508,7 +3508,7 @@
       "id": "vfx-fx",
       "name": "vfx-fx",
       "description": "Cinematic and game VFX in Blender including smoke, fire, particles, trails, and Geometry Nodes FX setups via MCP.",
-      "category": "Blender",
+      "category": "3D & Art",
       "hasScripts": false,
       "hasRefs": false,
       "sizeBytes": 2461
@@ -3526,7 +3526,7 @@
       "id": "voxel-game-art",
       "name": "voxel-game-art",
       "description": "Creates art for voxel games: creatures, objects, trees, environments, UI and animations following the visual direction of the bundled references, especially for Roblox Studio.",
-      "category": "Roblox",
+      "category": "Game Design",
       "hasScripts": false,
       "hasRefs": false,
       "sizeBytes": 4886
@@ -3535,7 +3535,7 @@
       "id": "voxel-style",
       "name": "voxel-style",
       "description": "Voxel and Minecraft-adjacent art direction for Blender with block grid modeling, limited palettes, and chunk-friendly assets.",
-      "category": "Blender",
+      "category": "Game Design",
       "hasScripts": false,
       "hasRefs": false,
       "sizeBytes": 1954
@@ -3544,7 +3544,7 @@
       "id": "vulnerability-scanner",
       "name": "vulnerability-scanner",
       "description": "Advanced vulnerability analysis principles. OWASP 2025, Supply Chain Security, attack surface mapping, risk prioritization.",
-      "category": "Security",
+      "category": "Workflow & AI",
       "hasScripts": true,
       "hasRefs": false,
       "sizeBytes": 7512
@@ -3553,7 +3553,7 @@
       "id": "wcag-audit-patterns",
       "name": "wcag-audit-patterns",
       "description": "Conduct WCAG 2.2 accessibility audits with automated testing, manual verification, and remediation guidance. Use when auditing websites for accessibility, fixing WCAG violations, or implementing accessible design patterns.",
-      "category": "UI & Web",
+      "category": "Security",
       "hasScripts": false,
       "hasRefs": false,
       "sizeBytes": 1496
@@ -3580,7 +3580,7 @@
       "id": "webapp-testing",
       "name": "webapp-testing",
       "description": "Toolkit for interacting with and testing local web applications using Playwright. Supports verifying frontend functionality, debugging UI behavior, capturing browser screenshots, and viewing browse...",
-      "category": "UI & Web",
+      "category": "Workflow & AI",
       "hasScripts": true,
       "hasRefs": false,
       "sizeBytes": 3995
@@ -3589,7 +3589,7 @@
       "id": "wireframe-to-3d",
       "name": "wireframe-to-3d",
       "description": "Convert 2D orthographic wireframe PNG drawings to 3D Blender models exported as glTF/GLB. Use this skill whenever the user provides wireframe images (technical drawings, line drawings, orthographic views, side/front/back panels) and wants to generate a 3D model, mesh, or .glb file. Triggers on phrases like \"convert thi",
-      "category": "Blender",
+      "category": "3D & Art",
       "hasScripts": false,
       "hasRefs": false,
       "sizeBytes": 16264
@@ -3616,7 +3616,7 @@
       "id": "xss-html-injection",
       "name": "xss-html-injection",
       "description": "This skill should be used when the user asks to \\\"test for XSS vulnerabilities\\\", \\\"perform cross-site scripting attacks\\\", \\\"identify HTML injection flaws\\\", \\\"exploit client-side injection...",
-      "category": "UI & Web",
+      "category": "Security",
       "hasScripts": false,
       "hasRefs": false,
       "sizeBytes": 13146

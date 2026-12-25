@@ -470,3 +470,76 @@ pub fn ensure_a2a_mcp_registered(base_url: &str) -> Result<McpSyncSummary, Strin
         is_managed_a2a: true,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn strips_jsonc_comments_and_trailing_commas() {
+        let raw = r#"{
+            // line comment
+            "url": "https://example.com//not-a-comment",
+            /* block comment */
+            "mcp": { "a": 1, },
+        }"#;
+        let parsed: Value = serde_json::from_str(&strip_jsonc_comments(raw)).unwrap();
+        assert_eq!(parsed["url"], "https://example.com//not-a-comment");
+        assert_eq!(parsed["mcp"]["a"], 1);
+    }
+
+    #[test]
+    fn validates_server_ids_strictly() {
+        assert!(validate_server_id("a2a-hub").is_ok());
+        assert!(validate_server_id("Roblox_Studio.1").is_ok());
+        assert!(validate_server_id("../bad").is_err());
+        assert!(validate_server_id("has space").is_err());
+        assert!(validate_server_id("").is_err());
+    }
+
+    #[test]
+    fn encodes_all_four_client_formats_and_blocks_freepi_sse() {
+        let a2a = UnifiedMcpServer {
+            id: "a2a-hub".into(),
+            transport: "http".into(),
+            url: Some("http://127.0.0.1:4310".into()),
+            command: None,
+            args: vec![],
+            env: BTreeMap::new(),
+            headers: BTreeMap::new(),
+            enabled: true,
+            synced_clients: vec![],
+            is_managed_a2a: true,
+        };
+        let fb = encode_entry(&a2a, "freebuff", &TargetFormat::McpServers { is_freepi: false }).unwrap();
+        assert_eq!(fb["type"], "http");
+        assert_eq!(fb["url"], "http://127.0.0.1:4310/mcp/freebuff");
+
+        let oc = encode_entry(&a2a, "opencode", &TargetFormat::OpenCodeStyle).unwrap();
+        assert_eq!(oc["type"], "remote");
+        assert_eq!(oc["url"], "http://127.0.0.1:4310/mcp/opencode");
+        assert_eq!(oc["enabled"], true);
+
+        let sse = UnifiedMcpServer {
+            id: "legacy".into(),
+            transport: "http".into(),
+            url: Some("https://example.com/sse".into()),
+            is_managed_a2a: false,
+            ..a2a.clone()
+        };
+        assert!(encode_entry(&sse, "freepi", &TargetFormat::McpServers { is_freepi: true }).is_err());
+
+        let stdio = UnifiedMcpServer {
+            id: "blender".into(),
+            transport: "stdio".into(),
+            url: None,
+            command: Some("uvx".into()),
+            args: vec!["blender-mcp".into()],
+            is_managed_a2a: false,
+            ..a2a
+        };
+        let kilo = encode_entry(&stdio, "kilo", &TargetFormat::OpenCodeStyle).unwrap();
+        assert_eq!(kilo["type"], "local");
+        assert_eq!(kilo["command"], json!(["uvx", "blender-mcp"]));
+    }
+}

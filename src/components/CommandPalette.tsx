@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   Blocks,
   Bot,
@@ -71,6 +71,15 @@ export default function CommandPalette({
 
     return [...matchedActions, ...matchedSkills];
   }, [query, skills, onNavigate, onLaunchAgent, onUseSkill, onToggleTerminals]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open, onClose]);
 
   if (!open) return null;
 

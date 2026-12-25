@@ -75,7 +75,7 @@ Add any **Streamable HTTP** or **local stdio** MCP server **once** in **MCP Hub*
 - Automatically maintains the managed `a2a-hub` entry with peer-specific endpoints (`/mcp/freebuff`, `/mcp/opencode`, `/mcp/freepi`, `/mcp/kilo`).
 
 ### 4. 403 Pre-Loaded Game-Development Skills Vault
-Pre-bundled and secret-scanned snapshot of 403 skills covering **Roblox (142)**, **Blender (157)**, **UI & Web (28)**, **Desktop & Tauri (24)**, **Security (12)**, **Backend & Infra (12)**, **3D & Art (8)**, **Unity / Godot / Unreal (5)**, **Game Design**, and **Workflow & AI**:
+Pre-bundled and secret-scanned snapshot of 403 skills covering **Roblox (129)**, **Blender (79)**, **3D & Art (67)**, **Game Design (25)**, **Desktop & Tauri (24)**, **Workflow & AI (24)**, **Backend & Infra (18)**, **UI & Web (15)**, **Security (13)**, and **Engines — Unity/Godot/Unreal/Three.js (9)**:
 - Instant search, category pills, and full `SKILL.md` reader drawer.
 - Type `@skill-name` right in the Studio composer with live autocomplete.
 - One-click **Sync All to 4 CLIs** and **Add Custom Skill** (writes across all skill directories simultaneously).

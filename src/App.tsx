@@ -86,6 +86,15 @@ function MainStrokeApp() {
   const [sending, setSending] = useState(false);
   const [chatError, setChatError] = useState<string | null>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [composerPrefill, setComposerPrefill] = useState<string | null>(null);
+  const [toast, setToast] = useState<{ text: string; kind: "info" | "error" } | null>(null);
+
+  const showToast = useCallback((text: string, kind: "info" | "error" = "info") => {
+    setToast({ text, kind });
+    window.setTimeout(() => {
+      setToast((cur) => (cur?.text === text ? null : cur));
+    }, 3400);
+  }, []);
 
   const darkMode = settings.theme === "dark";
 
@@ -205,28 +214,32 @@ function MainStrokeApp() {
 
   const handleLaunchAgent = async (agentId: AgentId, popOut: boolean, loginMode = false) => {
     if (!inTauri) return;
-    const existing = !loginMode ? sessions.find((s) => s.agentId === agentId && s.running) : undefined;
-    let info = existing;
-    if (!info) {
-      const extraArgs =
-        loginMode && agentId === "freebuff"
-          ? ["login"]
-          : loginMode && agentId === "opencode"
-            ? ["auth", "login"]
-            : loginMode && agentId === "kilo"
-              ? ["auth"]
-              : [];
-      const title = loginMode
-        ? `${agentId.charAt(0).toUpperCase() + agentId.slice(1)} Sign-In`
-        : agentId.charAt(0).toUpperCase() + agentId.slice(1);
-      info = await strokeApi.ptySpawnAgent(agentId, settings.workspaceDir || undefined, extraArgs, title);
-      await refreshPtys();
-    }
-    setActivePtyId(info.id);
-    if (popOut) {
-      await strokeApi.openTerminalWindow(info.id, info.agentId, info.title);
-    } else {
-      setTerminalOpen(true);
+    try {
+      const existing = !loginMode ? sessions.find((s) => s.agentId === agentId && s.running) : undefined;
+      let info = existing;
+      if (!info) {
+        const extraArgs =
+          loginMode && agentId === "freebuff"
+            ? ["login"]
+            : loginMode && agentId === "opencode"
+              ? ["auth", "login"]
+              : loginMode && agentId === "kilo"
+                ? ["auth"]
+                : [];
+        const title = loginMode
+          ? `${agentId.charAt(0).toUpperCase() + agentId.slice(1)} Sign-In`
+          : agentId.charAt(0).toUpperCase() + agentId.slice(1);
+        info = await strokeApi.ptySpawnAgent(agentId, settings.workspaceDir || undefined, extraArgs, title);
+        await refreshPtys();
+      }
+      setActivePtyId(info.id);
+      if (popOut) {
+        await strokeApi.openTerminalWindow(info.id, info.agentId, info.title);
+      } else {
+        setTerminalOpen(true);
+      }
+    } catch (e) {
+      showToast(String(e), "error");
     }
   };
 
@@ -330,6 +343,8 @@ function MainStrokeApp() {
               skills={skills}
               a2aSnapshot={a2aSnapshot}
               routingMode={settings.routingMode}
+              prefillText={composerPrefill}
+              onClearPrefill={() => setComposerPrefill(null)}
               onChangeRoutingMode={(m) => void handleSaveSettings({ ...settings, routingMode: m })}
               onSend={handleSend}
               onOpenSwarm={() => setActiveView("swarm")}
@@ -386,8 +401,9 @@ function MainStrokeApp() {
               skills={skills}
               onRefreshSkills={refreshSkills}
               onUseSkillInStudio={(skillId) => {
+                setComposerPrefill(`@${skillId} `);
                 setActiveView("chat");
-                void handleSend(`Use @${skillId} to help with my active project.`);
+                showToast(`Inserted @${skillId} into Studio composer`);
               }}
             />
           )}
@@ -447,11 +463,26 @@ function MainStrokeApp() {
         onNavigate={setActiveView}
         onLaunchAgent={(id, pop) => void handleLaunchAgent(id, pop)}
         onUseSkill={(skillId) => {
+          setComposerPrefill(`@${skillId} `);
           setActiveView("chat");
-          void handleSend(`Use @${skillId} on my workspace.`);
+          showToast(`Inserted @${skillId} into Studio composer`);
         }}
         onToggleTerminals={() => setTerminalOpen((v) => !v)}
       />
+
+      {toast && (
+        <div
+          role="status"
+          aria-live="polite"
+          className={`fixed bottom-5 right-5 z-[60] max-w-sm rounded-xl border px-3.5 py-2.5 text-xs font-medium shadow-xl backdrop-blur-md ${
+            toast.kind === "error"
+              ? "border-red-500/35 bg-red-950/90 text-red-100"
+              : "border-[var(--stroke-border)] bg-zinc-900/90 text-zinc-100 dark:bg-[#17171d]/95"
+          }`}
+        >
+          {toast.text}
+        </div>
+      )}
     </div>
   );
 }

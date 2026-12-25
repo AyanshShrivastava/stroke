@@ -101,21 +101,27 @@ impl A2AManager {
     pub fn prepare_install(&self, app: &AppHandle, app_data_dir: &Path, resource_dir: &Path, force_rebuild: bool) -> Result<PathBuf, String> {
         let target = Self::install_dir(app_data_dir);
         let src = Self::bundled_source_dir(resource_dir);
-        if !target.join("package.json").is_file() && src.exists() {
+        let stamp_path = target.join(".stroke-version");
+        let app_version = env!("CARGO_PKG_VERSION");
+        let current_stamp = std::fs::read_to_string(&stamp_path).unwrap_or_default();
+        let needs_refresh = src.exists() && (!target.join("package.json").is_file() || current_stamp.trim() != app_version);
+
+        if needs_refresh {
             let _ = app.emit("setup:log", serde_json::json!({
                 "target": "a2a",
-                "line": "Copying bundled A2A Hub into Stroke app data...",
+                "line": format!("Syncing bundled A2A Hub v{app_version} into Stroke app data..."),
                 "done": false,
                 "ok": null
             }));
             Self::copy_a2a_source(&src, &target)?;
+            let _ = std::fs::write(&stamp_path, app_version);
         }
         if !target.join("package.json").is_file() {
             return Err("A2A Hub source files not found.".into());
         }
 
         let need_install = force_rebuild || !target.join("node_modules").is_dir();
-        let need_build = force_rebuild || !target.join("dist").join("src").join("cli.js").is_file();
+        let need_build = force_rebuild || needs_refresh || !target.join("dist").join("src").join("cli.js").is_file();
 
         if need_install || need_build {
             let npm = find_binary("npm").ok_or_else(|| {

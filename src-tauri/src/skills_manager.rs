@@ -85,33 +85,62 @@ fn validate_skill_id(id: &str) -> Result<String, String> {
 }
 
 fn classify_skill(id: &str, desc: &str) -> String {
-    let hay = format!("{} {}", id, desc).to_lowercase();
-    if id.starts_with("roblox") || id.starts_with("fwjelaa") || id.starts_with("woken") || hay.contains("roblox") || hay.contains("luau") {
+    let lid = id.to_lowercase();
+    let ldesc = desc.to_lowercase();
+
+    if lid.starts_with("roblox") || lid.starts_with("fwjelaa") || lid.starts_with("woken")
+        || lid.starts_with("animate-roblox") || lid.starts_with("create-roblox")
+        || lid.starts_with("scenario-roblox") || lid.starts_with("universal-r15")
+        || lid.starts_with("universal-r6") || lid.starts_with("stud-") || lid == "studify"
+    {
         return "Roblox".into();
     }
-    if id.starts_with("blender") || hay.contains("blender") {
+    if lid.starts_with("blender") || lid.starts_with("scenario-blender") || lid == "text-to-blender" {
         return "Blender".into();
     }
-    if hay.contains("unity") || hay.contains("godot") || hay.contains("unreal") || hay.contains("ue5") {
-        return "Engines".into();
-    }
-    if id.starts_with("genre-") || hay.contains("game design") || hay.contains("voxel") || hay.contains("pixel-art") || hay.contains("isometric") {
-        return "Game Design".into();
-    }
-    if hay.contains("animation") || hay.contains("rigging") || hay.contains("vfx") || hay.contains("shader") || hay.contains("lighting") || hay.contains("texture") || hay.contains("3d") {
-        return "3D & Art".into();
-    }
-    if id.starts_with("tauri") {
+    if lid.starts_with("tauri") {
         return "Desktop & Tauri".into();
     }
-    if hay.contains("ui") || hay.contains("ux") || hay.contains("css") || hay.contains("tailwind") || hay.contains("react") || hay.contains("figma") {
-        return "UI & Web".into();
+    if lid.starts_with("unity") || lid.starts_with("godot") || lid.starts_with("unreal") || lid.starts_with("threejs") {
+        return "Engines".into();
     }
-    if hay.contains("security") || hay.contains("auth") || hay.contains("exploit") || hay.contains("vuln") {
+    if lid.starts_with("genre-") || lid.starts_with("game-") || lid.starts_with("make-")
+        || lid.contains("voxel") || lid.contains("pixel-art") || lid.contains("hd-2d") || lid.contains("isometric")
+    {
+        return "Game Design".into();
+    }
+    if lid.contains("security") || lid.contains("xss") || lid.contains("sql-injection")
+        || lid.contains("exploit") || lid.contains("vuln") || lid.contains("threat")
+        || lid.contains("secret") || lid.contains("sast") || lid.contains("auth")
+    {
         return "Security".into();
     }
-    if hay.contains("backend") || hay.contains("api") || hay.contains("database") || hay.contains("postgres") || hay.contains("cloudflare") || hay.contains("vercel") {
+    if lid.contains("animation") || lid.contains("rigging") || lid.contains("vfx")
+        || lid.contains("shader") || lid.contains("lighting") || lid.contains("texture")
+        || lid.contains("sculpt") || lid.contains("retopo") || lid.contains("uv-workflow")
+        || lid.contains("cinematic") || lid.contains("character") || lid.contains("creature")
+        || lid.contains("horror") || lid.contains("style") || lid.contains("mood")
+    {
+        return "3D & Art".into();
+    }
+    if lid.contains("ui") || lid.contains("ux") || lid.contains("tailwind")
+        || lid.contains("react") || lid.contains("frontend") || lid.contains("figma")
+        || lid.contains("css") || lid.contains("accessibility")
+    {
+        return "UI & Web".into();
+    }
+    if lid.contains("backend") || lid.contains("api") || lid.contains("database")
+        || lid.contains("postgres") || lid.contains("cloudflare") || lid.contains("vercel")
+        || lid.contains("node") || lid.contains("python") || lid.contains("rust")
+        || lid.contains("typescript") || lid.contains("docker") || lid.contains("uv-package")
+    {
         return "Backend & Infra".into();
+    }
+    if ldesc.contains("roblox") || ldesc.contains("luau") {
+        return "Roblox".into();
+    }
+    if ldesc.contains("blender") {
+        return "Blender".into();
     }
     "Workflow & AI".into()
 }
@@ -332,4 +361,28 @@ pub fn create_custom_skill(
         source: "custom".into(),
         path: primary_path.to_string_lossy().to_string(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_path_traversal_skill_ids() {
+        assert!(validate_skill_id("roblox-vfx").is_ok());
+        assert!(validate_skill_id("../secrets").is_err());
+        assert!(validate_skill_id("foo/bar").is_err());
+        assert!(validate_skill_id("foo..bar").is_err());
+        assert!(validate_skill_id("").is_err());
+    }
+
+    #[test]
+    fn classifies_game_dev_and_infra_skills_without_false_positives() {
+        assert_eq!(classify_skill("uv-package-manager", "Python UV tool"), "Backend & Infra");
+        assert_eq!(classify_skill("api-design-principles", "Build UI APIs cleanly"), "Backend & Infra");
+        assert_eq!(classify_skill("roblox-vfx", "Particles"), "Roblox");
+        assert_eq!(classify_skill("blender-rigging", "Armature"), "Blender");
+        assert_eq!(classify_skill("tauri-build", "Release DMG"), "Desktop & Tauri");
+        assert_eq!(classify_skill("genre-shooter", "FPS map"), "Game Design");
+    }
 }

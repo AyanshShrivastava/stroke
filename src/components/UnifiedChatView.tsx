@@ -1,8 +1,10 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowUp,
   Blocks,
   Box,
+  Check,
+  Copy,
   ExternalLink,
   Gamepad2,
   Loader2,
@@ -26,6 +28,8 @@ interface UnifiedChatViewProps {
   skills: SkillSummary[];
   a2aSnapshot: A2ASnapshot | null;
   routingMode: RoutingMode;
+  prefillText: string | null;
+  onClearPrefill: () => void;
   onChangeRoutingMode: (mode: RoutingMode) => void;
   onSend: (prompt: string) => Promise<void>;
   onOpenSwarm: () => void;
@@ -67,6 +71,8 @@ export default function UnifiedChatView({
   skills,
   a2aSnapshot,
   routingMode,
+  prefillText,
+  onClearPrefill,
   onChangeRoutingMode,
   onSend,
   onOpenSwarm,
@@ -76,13 +82,28 @@ export default function UnifiedChatView({
   error,
 }: UnifiedChatViewProps) {
   const [input, setInput] = useState("");
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [dismissedMention, setDismissedMention] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const bottomRef = useRef<HTMLDivElement | null>(null);
 
-  // @skill autocomplete detection
+  useEffect(() => {
+    if (prefillText) {
+      setInput((prev) => (prev.trim() ? `${prev.trim()} ${prefillText}` : prefillText));
+      onClearPrefill();
+      textareaRef.current?.focus();
+    }
+  }, [prefillText, onClearPrefill]);
+
+  useEffect(() => {
+    bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+  }, [messages]);
+
   const mentionQuery = useMemo(() => {
+    if (dismissedMention) return null;
     const m = input.match(/(?:^|\s)@([a-zA-Z0-9._-]*)$/);
     return m ? m[1].toLowerCase() : null;
-  }, [input]);
+  }, [input, dismissedMention]);
 
   const matchingSkills = useMemo(() => {
     if (mentionQuery === null) return [];
@@ -97,6 +118,7 @@ export default function UnifiedChatView({
 
   const insertSkillMention = (skillId: string) => {
     setInput((prev) => prev.replace(/@[a-zA-Z0-9._-]*$/, `@${skillId} `));
+    setDismissedMention(false);
     textareaRef.current?.focus();
   };
 
@@ -104,7 +126,18 @@ export default function UnifiedChatView({
     const text = (raw ?? input).trim();
     if (!text || sending) return;
     setInput("");
+    setDismissedMention(false);
     await onSend(text);
+  };
+
+  const copyMessage = async (id: string, text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedId(id);
+      setTimeout(() => setCopiedId((cur) => (cur === id ? null : cur)), 1400);
+    } catch {
+      // Clipboard unavailable in restricted contexts
+    }
   };
 
   const activeTeamTasks = a2aSnapshot
@@ -196,32 +229,48 @@ export default function UnifiedChatView({
             {messages.map((msg) => (
               <div
                 key={msg.id}
-                className={`flex ${msg.role === "user" ? "justify-end" : "justify-start"}`}
+                className={`group flex ${msg.role === "user" ? "justify-end" : "justify-start"}`}
               >
                 <div
-                  className={`max-w-[85%] rounded-2xl px-4 py-3 text-sm leading-relaxed ${
+                  className={`relative max-w-[85%] rounded-2xl px-4 py-3 text-sm leading-relaxed ${
                     msg.role === "user"
                       ? "bg-zinc-900 text-white dark:bg-white/10 dark:text-zinc-100"
                       : "stroke-surface-card text-zinc-900 dark:text-zinc-100"
                   }`}
                 >
                   {msg.role === "assistant" && (
-                    <div className="mb-1.5 flex flex-wrap items-center gap-2 text-[11px]">
-                      <span className="font-semibold text-zinc-950 dark:text-white">
-                        {msg.escalated ? "Stroke Team" : "Freebuff"}
-                      </span>
-                      {msg.escalated && (
+                    <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-semibold text-zinc-950 dark:text-white">
+                          {msg.escalated ? "Stroke Team" : "Freebuff"}
+                        </span>
+                        {msg.escalated && (
+                          <button
+                            type="button"
+                            onClick={onOpenSwarm}
+                            className="inline-flex items-center gap-1 rounded-full bg-indigo-500/12 px-2 py-0.5 text-[10px] font-medium text-indigo-600 hover:bg-indigo-500/20 dark:text-indigo-300 cursor-pointer"
+                          >
+                            <Network className="h-3 w-3" />
+                            <span>Swarm active · Open Board</span>
+                          </button>
+                        )}
+                        {msg.pending && (
+                          <span className="stroke-shimmer-text text-[11px]">working…</span>
+                        )}
+                      </div>
+                      {!msg.pending && (
                         <button
                           type="button"
-                          onClick={onOpenSwarm}
-                          className="inline-flex items-center gap-1 rounded-full bg-indigo-500/12 px-2 py-0.5 text-[10px] font-medium text-indigo-600 hover:bg-indigo-500/20 dark:text-indigo-300 cursor-pointer"
+                          onClick={() => void copyMessage(msg.id, msg.text)}
+                          aria-label="Copy message"
+                          className="rounded p-1 text-[var(--stroke-ink-muted)] opacity-0 group-hover:opacity-100 hover:bg-zinc-100 dark:hover:bg-white/[0.08] cursor-pointer"
                         >
-                          <Network className="h-3 w-3" />
-                          <span>Swarm active · Open Board</span>
+                          {copiedId === msg.id ? (
+                            <Check className="h-3 w-3 text-emerald-500" />
+                          ) : (
+                            <Copy className="h-3 w-3" />
+                          )}
                         </button>
-                      )}
-                      {msg.pending && (
-                        <span className="stroke-shimmer-text text-[11px]">working…</span>
                       )}
                     </div>
                   )}
@@ -256,6 +305,7 @@ export default function UnifiedChatView({
                 </div>
               </div>
             ))}
+            <div ref={bottomRef} />
           </div>
         )}
       </div>
@@ -305,8 +355,15 @@ export default function UnifiedChatView({
               ref={textareaRef}
               rows={2}
               value={input}
-              onChange={(e) => setInput(e.target.value)}
+              onChange={(e) => {
+                setInput(e.target.value);
+                setDismissedMention(false);
+              }}
               onKeyDown={(e) => {
+                if (e.key === "Escape") {
+                  setDismissedMention(true);
+                  return;
+                }
                 if (e.key === "Enter" && !e.shiftKey) {
                   e.preventDefault();
                   void handleSubmit();
