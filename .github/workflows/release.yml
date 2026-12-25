@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag (e.g. v1.0.0)"
+        description: "Release tag (e.g. v1.0.1)"
         required: true
-        default: "v1.0.0"
+        default: "v1.0.1"
 
 permissions:
   contents: write
@@ -71,12 +71,13 @@ jobs:
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          APPLE_SIGNING_IDENTITY: "-"
         with:
           tagName: ${{ github.event.inputs.tag || github.ref_name }}
           releaseName: "Stroke ${{ github.event.inputs.tag || github.ref_name }}"
           releaseBody: |
             ## Stroke Desktop Installers
-            - **macOS (Apple Silicon & Intel):** Download the `.dmg` for your chip (`aarch64` for M1–M4, `x86_64` for Intel).
+            - **macOS (Apple Silicon & Intel):** Download the `.dmg` for your chip (`aarch64` for M1–M4, `x86_64` for Intel). Bundles are ad-hoc signed and resource-sealed. On first launch, macOS may show an unnotarized app warning — open **System Settings → Privacy & Security → Open Anyway** (or run `xattr -cr /Applications/Stroke.app` if moved there).
             - **Windows:** Download the `-setup.exe` (NSIS) or `.msi` installer.
             - **Linux:** Download `.AppImage`, `.deb`, or `.rpm`.
 
@@ -84,3 +85,12 @@ jobs:
           releaseDraft: false
           prerelease: false
           args: ${{ matrix.args }}
+
+      - name: Verify macOS bundle signature
+        if: matrix.platform == 'macos-latest'
+        run: |
+          APP_PATH=$(find src-tauri/target -maxdepth 5 -type d -name "Stroke.app" | head -n 1)
+          echo "Verifying $APP_PATH"
+          test -n "$APP_PATH"
+          codesign --verify --deep --strict --verbose=2 "$APP_PATH"
+          codesign -dv --verbose=2 "$APP_PATH" 2>&1 | grep -E "Sealed Resources|Info.plist|Signature="

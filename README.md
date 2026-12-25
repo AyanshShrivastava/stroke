@@ -37,7 +37,7 @@
 
 Get the latest installers from [GitHub Releases](https://github.com/AyanshShrivastava/stroke/releases/latest).
 
-> **Note:** On macOS/Windows without a paid signing certificate, you may see an OS Gatekeeper/SmartScreen prompt on first launch (*Right-click → Open* on macOS, or *More info → Run anyway* on Windows).
+> **Note:** Bundles are ad-hoc signed and resource-sealed on macOS (not Apple-notarized yet). On first launch, macOS may ask you to confirm via **System Settings → Privacy & Security → Open Anyway** (or run `xattr -cr ~/Applications/Stroke.app` / `/Applications/Stroke.app` if you previously hit Gatekeeper quarantine). On Windows, click *More info → Run anyway* if SmartScreen warns.
 
 ---
 

@@ -1,6 +1,6 @@
 [package]
 name = "stroke-desktop"
-version = "1.0.0"
+version = "1.0.1"
 description = "Stroke — Multi-Agent Game-Dev Desktop Studio"
 authors = ["Ayansh Shrivastava"]
 edition = "2021"
