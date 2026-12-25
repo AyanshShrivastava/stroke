@@ -1,116 +1,133 @@
 <p align="center">
-  <a href="https://opencode.ai">
-    <picture>
-      <source srcset=".github/assets/logo-ornate-dark.svg" media="(prefers-color-scheme: dark)">
-      <source srcset=".github/assets/logo-ornate-light.svg" media="(prefers-color-scheme: light)">
-      <img src=".github/assets/logo-ornate-light.svg" alt="OpenCode logo">
-    </picture>
+  <img src="public/stroke-mark.svg" width="76" height="76" alt="Stroke logo" />
+</p>
+
+<h1 align="center">Stroke</h1>
+
+<p align="center">
+  <strong>Desktop multi-agent game-development studio.</strong><br />
+  Wraps Freebuff, OpenCode, Freepi, and Kilo inside one calm workspace with automatic A2A peer collaboration, unified 4-CLI MCP sync, separate native terminal windows, and 403 pre-loaded skills.
+</p>
+
+<p align="center">
+  <a href="https://github.com/AyanshShrivastava/stroke/releases/latest">
+    <img alt="Download for macOS (.dmg)" src="https://img.shields.io/badge/macOS-Download_.dmg-111114?style=for-the-badge&logo=apple&logoColor=white" />
+  </a>
+  <a href="https://github.com/AyanshShrivastava/stroke/releases/latest">
+    <img alt="Download for Windows (.exe)" src="https://img.shields.io/badge/Windows-Download_.exe-111114?style=for-the-badge&logo=windows&logoColor=white" />
+  </a>
+  <a href="https://github.com/AyanshShrivastava/stroke/releases/latest">
+    <img alt="Download for Linux" src="https://img.shields.io/badge/Linux-AppImage_%7C_.deb_%7C_.rpm-111114?style=for-the-badge&logo=linux&logoColor=white" />
   </a>
 </p>
-<p align="center">The open source AI coding agent.</p>
-<p align="center">
-  <a href="https://opencode.ai/discord"><img alt="Discord" src="https://img.shields.io/discord/1391832426048651334?style=flat-square&label=discord" /></a>
-  <a href="https://www.npmjs.com/package/@opencode/cli"><img alt="npm" src="https://img.shields.io/npm/v/@opencode/cli?style=flat-square" /></a>
-  <a href="https://github.com/anomalyco/opencode/actions/workflows/release.yml"><img alt="Build status" src="https://img.shields.io/github/actions/workflow/status/anomalyco/opencode/release.yml?style=flat-square&branch=dev" /></a>
-</p>
 
 <p align="center">
-  <a href="README.md">English</a> |
-  <a href="README.zh.md">简体中文</a> |
-  <a href="README.zht.md">繁體中文</a> |
-  <a href="README.ko.md">한국어</a> |
-  <a href="README.de.md">Deutsch</a> |
-  <a href="README.es.md">Español</a> |
-  <a href="README.fr.md">Français</a> |
-  <a href="README.it.md">Italiano</a> |
-  <a href="README.da.md">Dansk</a> |
-  <a href="README.ja.md">日本語</a> |
-  <a href="README.pl.md">Polski</a> |
-  <a href="README.ru.md">Русский</a> |
-  <a href="README.bs.md">Bosanski</a> |
-  <a href="README.ar.md">العربية</a> |
-  <a href="README.no.md">Norsk</a> |
-  <a href="README.br.md">Português (Brasil)</a> |
-  <a href="README.th.md">ไทย</a> |
-  <a href="README.tr.md">Türkçe</a> |
-  <a href="README.uk.md">Українська</a> |
-  <a href="README.bn.md">বাংলা</a> |
-  <a href="README.gr.md">Ελληνικά</a> |
-  <a href="README.vi.md">Tiếng Việt</a>
+  <sub>Desktop-only download (no Stroke CLI or web app). Built with Tauri v2, Rust <code>portable-pty</code>, React 19, Tailwind v4, and vendored A2A Hub.</sub>
 </p>
-
-[![OpenCode Terminal UI](services/site/public/v1/docs/assets/lander/screenshot.png)](https://opencode.ai)
 
 ---
 
-### Installation
+## Downloads
 
-```bash
-# YOLO
-curl -fsSL https://opencode.ai/v2/install | bash
+| Platform | Package Formats | Architecture |
+| --- | --- | --- |
+| **macOS** | `.dmg` / `.app` | Apple Silicon (`aarch64`) & Intel (`x86_64`) |
+| **Windows** | `.exe` (NSIS) & `.msi` | `x64` |
+| **Linux** | `.AppImage`, `.deb`, `.rpm` | `x86_64` |
 
-# Package managers
-npm i -g @opencode/cli@latest      # or bun/pnpm/yarn
-brew install anomalyco/tap/opencode-v2 # macOS and Linux (recommended, always up to date)
-brew install opencode              # macOS and Linux (official brew formula, updated less)
-sudo pacman -S opencode            # Arch Linux (Stable)
-paru -S opencode-beta              # Arch Linux (Latest from AUR)
-mise use -g opencode               # Any OS
-nix run github:anomalyco/opencode  # Nix
-```
+Get the latest installers from [GitHub Releases](https://github.com/AyanshShrivastava/stroke/releases/latest).
 
-> [!TIP]
-> Remove versions older than 0.1.x before installing.
-
-### Desktop App (BETA)
-
-OpenCode is also available as a desktop application. Download it from [opencode.ai/download](https://opencode.ai/download).
-
-| Platform              | Download                           |
-| --------------------- | ---------------------------------- |
-| macOS (Apple Silicon) | `opencode-desktop-mac-arm64.dmg`   |
-| macOS (Intel)         | `opencode-desktop-mac-x64.dmg`     |
-| Windows               | `opencode-desktop-win-x64.exe`     |
-| Linux                 | `.deb`, `.rpm`, or `.AppImage`     |
-
-```bash
-# macOS (Homebrew)
-brew install --cask opencode-desktop
-```
-
-To build OpenCode (Rune) from source or try `dev` desktop builds, see [`packages/desktop`](./packages/desktop).
-
-#### Installation Directory
-
-The install script installs OpenCode to `$HOME/.opencode/bin`.
-
-### Agents
-
-OpenCode includes two built-in agents you can switch between with the `Tab` key.
-
-- **build** - Default, full-access agent for development work
-- **plan** - Read-only agent for analysis and code exploration
-  - Denies file edits by default
-  - Asks permission before running bash commands
-  - Ideal for exploring unfamiliar codebases or planning changes
-
-Also included is a **general** subagent for complex searches and multistep tasks.
-This is used internally and can be invoked using `@general` in messages.
-
-Learn more about [agents](https://opencode.ai/docs/agents).
-
-### Documentation
-
-For more info on how to configure OpenCode, [**head over to our docs**](https://opencode.ai/docs).
-
-### Contributing
-
-If you're interested in contributing to OpenCode, please read our [contributing docs](./CONTRIBUTING.md) before submitting a pull request.
-
-### Building on OpenCode
-
-If you are working on a project that's related to OpenCode and is using "opencode" as part of its name, for example "opencode-dashboard" or "opencode-mobile", please add a note to your README to clarify that it is not built by the OpenCode team and is not affiliated with us in any way.
+> **Note:** On macOS/Windows without a paid signing certificate, you may see an OS Gatekeeper/SmartScreen prompt on first launch (*Right-click → Open* on macOS, or *More info → Run anyway* on Windows).
 
 ---
 
-**Join our community** [Discord](https://discord.gg/opencode) | [X.com](https://x.com/opencode)
+## What Stroke Sets Up Automatically
+
+When you launch Stroke for the first time, its built-in **Setup Wizard** detects Node.js/npm and configures all four agents, skills, MCPs, and your offline A2A Hub:
+
+| Agent | Install Package | Role in Stroke | Config Path | Skills Path |
+| --- | --- | --- | --- | --- |
+| **Freebuff** | `freebuff` | Lead Router & Fast Builder (answers simple prompts directly) | `~/.agents/mcp.json` | `~/.agents/skills/` |
+| **OpenCode** | `@opencode/cli` | Multi-File Engineer & Reviewer (200+ providers, rotating free tier) | `~/.config/opencode/opencode.json` | `~/.config/opencode/skills/` |
+| **Freepi** | `free-pi-cli` (`npx` fallback) | Systems & Game-Logic Peer (free-tier allowances, Streamable HTTP MCP) | `~/.free-pi/agent/mcp.json` | `~/.agents/skills/` |
+| **Kilo** | `@kilocode/cli` | Architect & QA Verifier (Kilo Auto Free + BYOK) | `~/.config/kilo/kilo.jsonc` | `~/.config/kilo/skills/` |
+
+---
+
+## Key Features
+
+### 1. Hidden Freebuff-First Routing → Automatic A2A Escalation
+Send every prompt from Stroke's calm **Studio** composer:
+- **Simple questions** stay with **Freebuff** and return directly — zero A2A overhead or CLI clutter.
+- **Complex builds** (multi-file refactors, Roblox combat/VFX systems, Blender pipelines, architecture) trigger the bundled local **A2A Hub** (`http://127.0.0.1:4310`, leaving port `8501` free for Roblox Animation Previewer) and bring **OpenCode**, **Freepi**, and **Kilo** in as equal peers.
+- Switch anytime between **Auto**, **Solo**, and **Team (A2A)** modes in the composer.
+
+### 2. Separate Native Terminal Windows (`portable-pty` + `xterm.js`)
+- Every CLI runs inside its own real OS PTY so agents can open and use terminals just like in their native CLIs.
+- Toggle the bottom **Terminal Drawer** (`⌘\`` / ``Ctrl+` ``) or click **Pop Out / Separate Window** to move any CLI or shell into its own dedicated OS window while preserving the full rolling scrollback buffer.
+- Need one-time device OAuth sign-in? Click **Sign In** on any agent card to finish auth in its live interactive terminal.
+
+### 3. Single Unified "Add MCP Server" for All 4 CLIs
+Add any **Streamable HTTP** or **local stdio** MCP server **once** in **MCP Hub**:
+- Atomically merges into all 4 CLI config files (including JSONC parsing for Kilo and OpenCode's `mcp` remote/local schema).
+- Preserves existing servers and saves `*.stroke.bak` backups before writing.
+- Rejects legacy `/sse` URLs with a clear warning so Freepi stays healthy.
+- Automatically maintains the managed `a2a-hub` entry with peer-specific endpoints (`/mcp/freebuff`, `/mcp/opencode`, `/mcp/freepi`, `/mcp/kilo`).
+
+### 4. 403 Pre-Loaded Game-Development Skills Vault
+Pre-bundled and secret-scanned snapshot of 403 skills covering **Roblox (142)**, **Blender (157)**, **UI & Web (28)**, **Desktop & Tauri (24)**, **Security (12)**, **Backend & Infra (12)**, **3D & Art (8)**, **Unity / Godot / Unreal (5)**, **Game Design**, and **Workflow & AI**:
+- Instant search, category pills, and full `SKILL.md` reader drawer.
+- Type `@skill-name` right in the Studio composer with live autocomplete.
+- One-click **Sync All to 4 CLIs** and **Add Custom Skill** (writes across all skill directories simultaneously).
+
+### 5. Live Swarm Board (Vendored A2A Hub)
+Built-in collaboration view backed by your vendored [AyanshShrivastava/A2A](https://github.com/AyanshShrivastava/A2A) hub:
+- Peer status cards (`active`, `reviewing`, `idle`, `rate_limited`, `offline`).
+- Kanban task columns (`Open`, `In Progress`, `Peer Review`, `Done`).
+- Live peer message feed with human steering notes, active resource locks, blackboard decisions, and handoff tracking.
+- **Update A2A from GitHub** button inside Settings.
+
+---
+
+## Architecture
+
+- **Frontend:** React 19, TypeScript, Tailwind CSS v4, Lucide Icons, `xterm.js` — Mist-inspired calm ivory/obsidian surfaces with a slow 90s drifting OKLCH hue cycle.
+- **Native Shell:** Tauri v2 (Rust), `portable-pty`, `tauri-plugin-single-instance`, `tauri-plugin-window-state`, `tauri-plugin-dialog`, `tauri-plugin-notification`, `tauri-plugin-opener`, `tauri-plugin-store`, native system tray, least-privilege capabilities (no wildcard shell execution).
+- **Collaboration Backend:** Vendored [`a2a-hub/`](./a2a-hub) running offline on `127.0.0.1:4310` with added `freepi` and `kilo` peer presets.
+- **Previous OpenCode Snapshot:** Preserved on tag [`opencode-v2.6.7-backup`](https://github.com/AyanshShrivastava/stroke/releases/tag/opencode-v2.6.7-backup).
+
+---
+
+## Developing From Source
+
+Prerequisites: Node.js 20+, Rust (`rustup`), and platform Tauri dependencies ([Tauri v2 prerequisites](https://v2.tauri.app/start/prerequisites/)).
+
+```bash
+npm install
+npm run dev          # Frontend dev preview
+npm run tauri:dev    # Run native Stroke desktop app
+npm run tauri:build  # Build .dmg / .exe / .AppImage / .deb / .rpm for current OS
+```
+
+### Verification Commands
+
+```bash
+npm run typecheck
+npx tsx --test src/lib/router.test.ts
+npm run build
+npm --prefix a2a-hub test
+cargo check --manifest-path src-tauri/Cargo.toml
+```
+
+### Re-bundling Skills or Icons
+
+```bash
+npm run skills:bundle    # Re-index & secret-scan ~/.agents/skills -> ./skills/
+npm run icons:generate   # Regenerate src-tauri/icons/{32x32,128x128,128x128@2x,icon}.png, icon.icns, icon.ico
+```
+
+---
+
+## License
+
+MIT — see [LICENSE](./LICENSE). Bundled third-party skills retain their respective licenses; the four wrapped CLIs remain MIT/open-source upstream projects maintained by their respective teams (`freebuff`, `@opencode/cli`, `free-pi-cli`, `@kilocode/cli`).

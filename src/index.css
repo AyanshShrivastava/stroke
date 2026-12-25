@@ -1,0 +1,252 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-display: "Geist", system-ui, -apple-system, sans-serif;
+  --font-sans: "Geist", system-ui, -apple-system, sans-serif;
+  --font-mono: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+    font-feature-settings: "ss01", "cv11";
+  }
+
+  h1, h2, h3, .font-display {
+    font-family: var(--font-display);
+    letter-spacing: -0.035em;
+  }
+
+  h1, h2, h3 {
+    text-wrap: balance;
+  }
+
+  p {
+    text-wrap: pretty;
+  }
+
+  code, pre, textarea.font-mono, .font-mono {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* ---------- Stroke Design System (Mist DNA: calm surfaces + 90s drifting OKLCH aurora) ---------- */
+@property --stroke-hue {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 0;
+}
+
+:root {
+  --stroke-hue: 0;
+  --stroke-c1: oklch(0.72 0.14 calc(var(--stroke-hue) + 195)); /* teal */
+  --stroke-c2: oklch(0.67 0.16 calc(var(--stroke-hue) + 250)); /* periwinkle */
+  --stroke-c3: oklch(0.69 0.17 calc(var(--stroke-hue) + 305)); /* orchid */
+  --stroke-c4: oklch(0.75 0.14 calc(var(--stroke-hue) + 20));  /* coral */
+  --stroke-c5: oklch(0.83 0.13 calc(var(--stroke-hue) + 75));  /* amber */
+  --stroke-canvas: #f7f6f2;
+  --stroke-surface: #ffffff;
+  --stroke-surface-muted: #f0efe9;
+  --stroke-border: rgba(18, 18, 20, 0.08);
+  --stroke-ink: #121214;
+  --stroke-ink-muted: #66666f;
+  animation: strokeHueCycle 90s linear infinite;
+}
+
+.dark {
+  --stroke-canvas: #09090b;
+  --stroke-surface: #111114;
+  --stroke-surface-muted: #18181c;
+  --stroke-border: rgba(255, 255, 255, 0.075);
+  --stroke-ink: #f4f4f5;
+  --stroke-ink-muted: #9898a3;
+}
+
+@keyframes strokeHueCycle {
+  from { --stroke-hue: 0; }
+  to { --stroke-hue: 360; }
+}
+
+.stroke-canvas {
+  background-color: var(--stroke-canvas);
+  color: var(--stroke-ink);
+  transition: background-color 0.28s ease, color 0.22s ease;
+}
+
+/* Soft drifting ambient fog orbs behind hero / empty states */
+.stroke-hero-aurora {
+  position: relative;
+  isolation: isolate;
+}
+.stroke-hero-aurora::before,
+.stroke-hero-aurora::after {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  pointer-events: none;
+  border-radius: 9999px;
+  filter: blur(80px);
+  opacity: 0.42;
+}
+.stroke-hero-aurora::before {
+  width: 480px;
+  height: 480px;
+  top: -160px;
+  right: -100px;
+  background: radial-gradient(circle at 30% 30%, var(--stroke-c3), transparent 65%),
+              radial-gradient(circle at 70% 70%, var(--stroke-c1), transparent 60%);
+  animation: strokeOrbA 28s ease-in-out infinite alternate;
+}
+.stroke-hero-aurora::after {
+  width: 420px;
+  height: 420px;
+  bottom: -150px;
+  left: -110px;
+  background: radial-gradient(circle at 60% 40%, var(--stroke-c4), transparent 62%),
+              radial-gradient(circle at 30% 70%, var(--stroke-c5), transparent 60%);
+  animation: strokeOrbB 34s ease-in-out infinite alternate;
+}
+.dark .stroke-hero-aurora::before,
+.dark .stroke-hero-aurora::after {
+  opacity: 0.28;
+}
+@keyframes strokeOrbA { to { transform: translate3d(-70px, 45px, 0) scale(1.12); } }
+@keyframes strokeOrbB { to { transform: translate3d(85px, -40px, 0) scale(0.92); } }
+
+/* Fine film grain so large dark/aurora gradients never band */
+.stroke-grain {
+  position: relative;
+}
+.stroke-grain::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  opacity: 0.14;
+  mix-blend-mode: overlay;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='.55'/%3E%3C/svg%3E");
+}
+
+.stroke-gradient-text {
+  background-image: linear-gradient(100deg, var(--stroke-c1), var(--stroke-c2) 30%, var(--stroke-c3) 60%, var(--stroke-c4) 85%, var(--stroke-c5));
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.stroke-composer-shell {
+  background: var(--stroke-surface);
+  border-radius: 20px;
+  box-shadow:
+    0 1px 0 rgba(255, 255, 255, 0.75) inset,
+    0 24px 48px -28px color-mix(in oklab, var(--stroke-c2) 55%, transparent),
+    0 0 0 1px var(--stroke-border);
+}
+.dark .stroke-composer-shell {
+  background: #121216;
+  box-shadow:
+    0 1px 0 rgba(255, 255, 255, 0.04) inset,
+    0 24px 60px -30px color-mix(in oklab, var(--stroke-c3) 45%, transparent),
+    0 0 0 1px rgba(255, 255, 255, 0.08);
+}
+
+.stroke-surface-card {
+  background: var(--stroke-surface);
+  box-shadow: 0 0 0 1px var(--stroke-border), 0 10px 26px -22px rgba(18, 18, 20, 0.28);
+}
+.dark .stroke-surface-card {
+  background: #111115;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.065), 0 16px 38px -24px rgba(0, 0, 0, 0.85);
+}
+
+.stroke-glass {
+  background: color-mix(in oklab, #ffffff 78%, transparent);
+  backdrop-filter: blur(18px) saturate(1.5);
+  -webkit-backdrop-filter: blur(18px) saturate(1.5);
+  border: 1px solid var(--stroke-border);
+}
+.dark .stroke-glass {
+  background: color-mix(in oklab, #111115 76%, transparent);
+  border-color: rgba(255, 255, 255, 0.075);
+}
+
+.stroke-primary-gradient {
+  background-image: linear-gradient(110deg, var(--stroke-c2) 0%, var(--stroke-c3) 48%, var(--stroke-c4) 100%);
+  background-size: 180% 100%;
+  background-position: 0% 50%;
+  color: #fff;
+  box-shadow: 0 8px 22px -12px color-mix(in oklab, var(--stroke-c3) 80%, transparent);
+  transition: background-position 0.5s ease, box-shadow 0.25s ease, transform 0.14s ease;
+}
+.stroke-primary-gradient:hover { background-position: 100% 50%; }
+.stroke-primary-gradient:active { transform: scale(0.98); }
+
+.stroke-gradient-border {
+  border: 1px solid transparent;
+  background:
+    linear-gradient(var(--stroke-surface), var(--stroke-surface)) padding-box,
+    linear-gradient(120deg, var(--stroke-c1), var(--stroke-c3), var(--stroke-c5)) border-box;
+}
+
+::selection {
+  background: color-mix(in oklab, var(--stroke-c2) 32%, transparent);
+}
+
+:where(button, a, input, textarea, select, [tabindex]):focus-visible {
+  outline: 2px solid color-mix(in oklab, var(--stroke-c2) 85%, transparent);
+  outline-offset: 2px;
+}
+
+:where(button, a, [role="button"], [role="tab"]) {
+  transition-property: color, background-color, border-color, box-shadow, opacity, transform;
+  transition-duration: 160ms;
+  transition-timing-function: cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+:where(button, [role="button"]):not(:disabled):active {
+  transform: translateY(0.5px) scale(0.985);
+}
+
+.stroke-scrollbar::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+.stroke-scrollbar::-webkit-scrollbar-track {
+  background: transparent;
+}
+.stroke-scrollbar::-webkit-scrollbar-thumb {
+  background: rgba(113, 113, 122, 0.28);
+  border-radius: 3px;
+}
+.stroke-scrollbar::-webkit-scrollbar-thumb:hover {
+  background: rgba(113, 113, 122, 0.48);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Shimmer for active swarm agent status */
+@keyframes strokeShimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+.stroke-shimmer-text {
+  background: linear-gradient(90deg, var(--stroke-ink-muted) 25%, var(--stroke-ink) 50%, var(--stroke-ink-muted) 75%);
+  background-size: 200% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: strokeShimmer 2.4s linear infinite;
+}

@@ -1,0 +1,84 @@
+use crate::a2a_manager::A2AManager;
+use crate::orchestrator::Orchestrator;
+use crate::pty_manager::PtyManager;
+use parking_lot::Mutex;
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+use std::sync::Arc;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StrokeSettings {
+    pub workspace_dir: String,
+    pub a2a_port: u16,
+    pub auto_start_a2a: bool,
+    pub auto_sync_skills: bool,
+    pub auto_sync_a2a_mcp: bool,
+    pub routing_mode: String, // "auto" | "solo" | "team"
+    pub theme: String,        // "dark" | "light"
+    pub setup_completed: bool,
+}
+
+impl Default for StrokeSettings {
+    fn default() -> Self {
+        let default_ws = dirs::home_dir()
+            .unwrap_or_else(|| PathBuf::from("."))
+            .to_string_lossy()
+            .to_string();
+        Self {
+            workspace_dir: default_ws,
+            a2a_port: 4310,
+            auto_start_a2a: true,
+            auto_sync_skills: true,
+            auto_sync_a2a_mcp: true,
+            routing_mode: "auto".to_string(),
+            theme: "dark".to_string(),
+            setup_completed: false,
+        }
+    }
+}
+
+pub struct AppState {
+    pub pty: Arc<PtyManager>,
+    pub a2a: Arc<A2AManager>,
+    pub orchestrator: Arc<Orchestrator>,
+    pub settings: Arc<Mutex<StrokeSettings>>,
+    pub app_data_dir: PathBuf,
+    pub resource_dir: PathBuf,
+}
+
+impl AppState {
+    pub fn settings_path(&self) -> PathBuf {
+        self.app_data_dir.join("settings.json")
+    }
+
+    pub fn load_settings(app_data_dir: &PathBuf) -> StrokeSettings {
+        let path = app_data_dir.join("settings.json");
+        if let Ok(raw) = std::fs::read_to_string(path) {
+            if let Ok(parsed) = serde_json::from_str::<StrokeSettings>(&raw) {
+                return parsed;
+            }
+        }
+        StrokeSettings::default()
+    }
+
+    pub fn save_settings(&self, next: &StrokeSettings) -> Result<(), String> {
+        std::fs::create_dir_all(&self.app_data_dir)
+            .map_err(|e| format!("Failed to create app data dir: {e}"))?;
+        let json = serde_json::to_string_pretty(next)
+            .map_err(|e| format!("Failed to serialize settings: {e}"))?;
+        let tmp = self.app_data_dir.join("settings.json.tmp");
+        let target = self.settings_path();
+        std::fs::write(&tmp, json)
+            .map_err(|e| format!("Failed to write temp settings: {e}"))?;
+        std::fs::rename(&tmp, &target)
+            .map_err(|e| format!("Failed to commit settings: {e}"))?;
+        *self.settings.lock() = next.clone();
+        Ok(())
+    }
+
+    pub fn a2a_base_url(&self) -> String {
+        let port = self.settings.lock().a2a_port;
+        format!("http://127.0.0.1:{port}")
+    }
+}

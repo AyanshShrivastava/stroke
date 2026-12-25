@@ -1,0 +1,23 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Least-privilege capability policy for Stroke desktop windows. All privileged shell/PTY/config operations run through validated Rust commands.",
+  "windows": ["main", "term-*"],
+  "permissions": [
+    "core:default",
+    "core:window:allow-set-title",
+    "core:window:allow-set-focus",
+    "core:window:allow-show",
+    "core:window:allow-hide",
+    "core:window:allow-close",
+    "core:window:allow-minimize",
+    "core:window:allow-toggle-maximize",
+    "dialog:allow-open",
+    "dialog:allow-save",
+    "dialog:allow-message",
+    "notification:default",
+    "opener:allow-open-url",
+    "store:default",
+    "window-state:default"
+  ]
+}

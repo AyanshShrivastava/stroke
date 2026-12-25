@@ -1,0 +1,4 @@
+interface:
+  display_name: "Roblox Gameplay"
+  short_description: "Balance Roblox gameplay from your own recording"
+  default_prompt: "Use $roblox-gameplay to balance my game. Explain what to record and how it will guide tuning, then ask in the same reply whether to use the recommended NAAG Studio API or analyze the video locally."

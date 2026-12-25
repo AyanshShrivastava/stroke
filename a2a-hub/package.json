@@ -1,0 +1,38 @@
+{
+  "name": "a2a-hub",
+  "version": "1.0.0",
+  "description": "Local-only Peer-to-Peer A2A & MCP Collaboration Hub for Google Antigravity, Freebuff, and VS Code GitHub Copilot",
+  "type": "module",
+  "main": "dist/src/server.js",
+  "bin": {
+    "a2a-hub": "dist/src/cli.js"
+  },
+  "scripts": {
+    "build": "tsc && node -e \"const fs=require('fs');fs.cpSync('src/public','dist/src/public',{recursive:true});\"",
+    "start": "node dist/src/cli.js",
+    "dev": "tsx watch src/cli.ts",
+    "test": "npm run build && node --test dist/tests/e2e.test.js"
+  },
+  "keywords": [
+    "a2a",
+    "mcp",
+    "collaboration",
+    "antigravity",
+    "freebuff",
+    "copilot"
+  ],
+  "license": "MIT",
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.12.1",
+    "better-sqlite3": "^11.9.1",
+    "express": "^5.1.0",
+    "zod": "^3.25.0"
+  },
+  "devDependencies": {
+    "@types/better-sqlite3": "^7.6.13",
+    "@types/express": "^5.0.2",
+    "@types/node": "^20.17.30",
+    "tsx": "^4.19.3",
+    "typescript": "^5.8.3"
+  }
+}

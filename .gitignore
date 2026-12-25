@@ -1,40 +1,30 @@
+# Dependencies
+node_modules/
+a2a-hub/node_modules/
+a2a-hub/dist/
+a2a-hub/data/
+
+# Build output
+dist/
+src-tauri/target/
+src-tauri/gen/
+
+# OS / Editor
 .DS_Store
-node_modules
-.worktrees
+Thumbs.db
+__pycache__/
+*.pyc
+*.pyo
+
+# Secrets / Local env
 .env
-.env.local
-.idea
-.vscode
-.codex
-*~
-playground
-tmp
-dist
-dist-node
-ts-dist
-.turbo
-.typecheck-profiles
-**/.serena
-.serena/
-**/.omo
-.omo/
-/result
-refs
-Session.vim
-/opencode.json
-a.out
-target
-.scripts
-.cache
-.direnv/
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.stroke.bak
 
-# Local dev files
-opencode-dev
-RELEASE_REVIEW.md
-logs/
-*.bun-build
-tsconfig.tsbuildinfo
-/artifacts/
-
-# Legal drafts pending review are kept outside the repository; never copy them in.
-legal-drafts-private/
+# Logs
+*.log
+npm-debug.log*

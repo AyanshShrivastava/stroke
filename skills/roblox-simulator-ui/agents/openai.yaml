@@ -1,0 +1,4 @@
+interface:
+  display_name: "Roblox Simulator UI"
+  short_description: "UI Simulator Stud, responsive et éditables"
+  default_prompt: "Utilise $roblox-simulator-ui pour créer mes interfaces Roblox Simulator avec le style Stud du kit et un aperçu visible dans Studio."

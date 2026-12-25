@@ -1,0 +1,4 @@
+interface:
+  display_name: "Roblox UI Packs"
+  short_description: "Remix public, game-inspired UI designs by NAAG Studio"
+  default_prompt: "Use $roblox-ui-packs to design an equipment shop for my Roblox game."

@@ -1,0 +1,259 @@
+export type AgentId = "freebuff" | "opencode" | "freepi" | "kilo";
+export type RoutingMode = "auto" | "solo" | "team";
+export type AppView = "chat" | "swarm" | "agents" | "skills" | "mcp" | "settings";
+
+export interface StrokeSettings {
+  workspaceDir: string;
+  a2aPort: number;
+  autoStartA2a: boolean;
+  autoSyncSkills: boolean;
+  autoSyncA2aMcp: boolean;
+  routingMode: RoutingMode;
+  theme: "dark" | "light";
+  setupCompleted: boolean;
+}
+
+export interface CliStatus {
+  id: AgentId;
+  name: string;
+  npmPackage: string;
+  role: string;
+  description: string;
+  installed: boolean;
+  binaryPath: string | null;
+  version: string | null;
+  configPath: string;
+  skillsPath: string;
+  docsUrl: string;
+  loginCommand: string[];
+  hasNpxFallback: boolean;
+}
+
+export interface RuntimeEnvironment {
+  os: string;
+  arch: string;
+  nodeInstalled: boolean;
+  nodeVersion: string | null;
+  nodePath: string | null;
+  npmInstalled: boolean;
+  npmVersion: string | null;
+  npmPath: string | null;
+  npxPath: string | null;
+  gitInstalled: boolean;
+  clis: CliStatus[];
+}
+
+export interface PtySessionInfo {
+  id: string;
+  agentId: string;
+  title: string;
+  cwd: string;
+  running: boolean;
+  exitCode: number | null;
+  command: string;
+}
+
+export interface PtyOutputEvent {
+  id: string;
+  agentId: string;
+  data: string;
+}
+
+export interface PtyExitEvent {
+  id: string;
+  agentId: string;
+  exitCode: number | null;
+}
+
+export interface InstallLogEvent {
+  target: string;
+  line: string;
+  done: boolean;
+  ok: boolean | null;
+}
+
+export interface A2AStatus {
+  running: boolean;
+  baseUrl: string;
+  installDir: string;
+  installed: boolean;
+  lastError: string | null;
+}
+
+export interface PeerAgent {
+  agentId: string;
+  displayName: string;
+  clientType: string;
+  status: "active" | "reviewing" | "idle" | "rate_limited" | "offline";
+  currentTaskId: string | null;
+  statusMessage: string;
+  capabilities: string[];
+  connected: boolean;
+  lastSeenAt: string;
+}
+
+export interface BoardTask {
+  id: string;
+  title: string;
+  description: string;
+  status: "open" | "in_progress" | "needs_review" | "done";
+  priority: "low" | "medium" | "high" | "urgent";
+  tags: string[];
+  targetResources: string[];
+  createdBy: string;
+  claimedBy: string | null;
+  submittedBy: string | null;
+  reviewedBy: string | null;
+  reviewOutcome: "approved" | "changes_requested" | null;
+  reviewNotes: string | null;
+  updatedAt: string;
+}
+
+export interface ResourceLock {
+  resource: string;
+  ownerAgentId: string;
+  taskId: string | null;
+  purpose: string;
+  expiresAt: string;
+}
+
+export interface BlackboardDecision {
+  id: string;
+  title: string;
+  decision: string;
+  rationale: string;
+  proposedBy: string;
+  endorsedBy: string[];
+  status: "proposed" | "agreed" | "superseded";
+}
+
+export interface HandoffRecord {
+  id: string;
+  taskId: string | null;
+  fromAgent: string;
+  toAgent: string | null;
+  reason: string;
+  doneSummary: string;
+  remainingWork: string;
+  nextStep: string;
+  pickedUpBy: string | null;
+  createdAt: string;
+}
+
+export interface A2AMessage {
+  id: string;
+  seq: number;
+  fromAgent: string;
+  toAgent: string | null;
+  kind: string;
+  taskId: string | null;
+  body: string;
+  createdAt: string;
+}
+
+export interface A2ASnapshot {
+  charter: {
+    projectName: string;
+    goal: string;
+    notes: string;
+    targetWorkspace: string;
+    updatedBy: string;
+    updatedAt: string;
+  };
+  agents: PeerAgent[];
+  tasks: BoardTask[];
+  locks: ResourceLock[];
+  decisions: BlackboardDecision[];
+  handoffs: HandoffRecord[];
+  recentMessages: A2AMessage[];
+  stats: {
+    onlineAgents: number;
+    openTasks: number;
+    inProgressTasks: number;
+    needsReviewTasks: number;
+    doneTasks: number;
+    activeLocks: number;
+    agreedDecisions: number;
+    openHandoffs: number;
+  };
+}
+
+export interface UnifiedMcpServer {
+  id: string;
+  transport: "http" | "stdio";
+  url: string | null;
+  command: string | null;
+  args: string[];
+  env: Record<string, string>;
+  headers: Record<string, string>;
+  enabled: boolean;
+  syncedClients: string[];
+  isManagedA2a: boolean;
+}
+
+export interface ClientSyncResult {
+  clientId: string;
+  clientName: string;
+  configPath: string;
+  ok: boolean;
+  message: string;
+}
+
+export interface McpSyncSummary {
+  serverId: string;
+  results: ClientSyncResult[];
+}
+
+export interface SkillSummary {
+  id: string;
+  name: string;
+  description: string;
+  category: string;
+  hasScripts: boolean;
+  hasRefs: boolean;
+  sizeBytes: number;
+  source: "bundled" | "local" | "custom";
+  path: string;
+}
+
+export interface SkillSyncReport {
+  totalSkills: number;
+  targets: {
+    clientName: string;
+    path: string;
+    syncedCount: number;
+    ok: boolean;
+    message: string;
+  }[];
+}
+
+export interface ChatRouteResult {
+  messageId: string;
+  mode: "simple" | "team" | "auth_required";
+  escalated: boolean;
+  primaryAgent: string;
+  activeAgents: string[];
+  replyPreview: string;
+}
+
+export interface ChatStreamEvent {
+  messageId: string;
+  agentId: string;
+  text: string;
+  mode: "simple" | "team" | "auth_required";
+  escalated: boolean;
+  authRequired: boolean;
+  done: boolean;
+}
+
+export interface ChatMessage {
+  id: string;
+  role: "user" | "assistant";
+  text: string;
+  agentId?: string;
+  escalated?: boolean;
+  authRequired?: boolean;
+  pending?: boolean;
+  timestamp: string;
+  skillsMentioned?: string[];
+}
