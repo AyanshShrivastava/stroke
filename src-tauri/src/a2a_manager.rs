@@ -136,7 +136,7 @@ impl A2AManager {
                     .stderr(Stdio::piped())
                     .output()
                     .map_err(|e| format!("Failed running npm install for A2A: {e}"))?;
-                if !st.success() {
+                if !st.status.success() {
                     let msg = String::from_utf8_lossy(&st.stderr).trim().to_string();
                     return Err(format!("A2A npm install failed: {msg}"));
                 }
@@ -156,7 +156,7 @@ impl A2AManager {
                     .stderr(Stdio::piped())
                     .output()
                     .map_err(|e| format!("Failed building A2A Hub: {e}"))?;
-                if !st.success() {
+                if !st.status.success() {
                     let msg = String::from_utf8_lossy(&st.stderr).trim().to_string();
                     return Err(format!("A2A build failed: {msg}"));
                 }

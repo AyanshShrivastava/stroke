@@ -132,7 +132,7 @@ impl Orchestrator {
 
         let force_team = routing_mode == "team";
         let mut active_agents = vec!["freebuff".to_string()];
-        let mut escalated = force_team;
+        let escalated = force_team;
 
         if force_team {
             let _ = a2a.ensure_started(&app, app_data_dir, resource_dir, a2a_port).await;
