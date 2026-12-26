@@ -37,7 +37,25 @@
 
 Get the latest installers from [GitHub Releases](https://github.com/AyanshShrivastava/stroke/releases/latest). Stroke checks GitHub Releases automatically on launch and lets you download and launch matching installers right from **Settings → Updates**.
 
-> **Note:** Bundles are ad-hoc signed and resource-sealed on macOS (not Apple-notarized yet). On first launch, macOS may ask you to confirm via **System Settings → Privacy & Security → Open Anyway**. On Windows, click *More info → Run anyway* if SmartScreen warns.
+> **macOS first-launch note:** Stroke's macOS builds are currently ad-hoc signed and are not Apple-notarized. macOS may block the app or require an administrator password when clicking **Open Anyway**.
+>
+> If Stroke won't open and you don't have administrator access:
+>
+> 1. Make sure you downloaded Stroke from the official [GitHub Releases](https://github.com/AyanshShrivastava/stroke/releases/latest) page.
+> 2. Move `Stroke.app` into your personal Applications folder (`~/Applications`, inside your home folder). Create this folder if it doesn't already exist.
+> 3. Open Terminal and run:
+>
+> ```bash
+> APP="$HOME/Applications/Stroke.app" && codesign --force --deep --sign - "$APP" && xattr -dr com.apple.quarantine "$APP"
+> ```
+>
+> 4. Open Stroke from your personal Applications folder.
+>
+> **Important:** This workaround applies an ad-hoc signature and removes macOS quarantine metadata. It is not Apple notarization or a security verification. Only use it with a genuine Stroke release that you trust. Do not use `sudo` or enter administrator credentials for this per-user installation.
+>
+> We plan to provide Developer ID-signed and Apple-notarized builds in a future release, eliminating this manual workaround.
+>
+> **Windows note:** Click *More info → Run anyway* if SmartScreen warns.
 
 ---
 
