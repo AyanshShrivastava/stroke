@@ -51,6 +51,7 @@ struct PtyEntry {
 
 pub struct PtyManager {
     sessions: Arc<Mutex<HashMap<String, PtyEntry>>>,
+    extra_env: Arc<Mutex<HashMap<String, String>>>,
     tx: broadcast::Sender<(String, String, String)>, // (id, agent_id, chunk)
 }
 
@@ -59,8 +60,14 @@ impl PtyManager {
         let (tx, _) = broadcast::channel(512);
         Self {
             sessions: Arc::new(Mutex::new(HashMap::new())),
+            extra_env: Arc::new(Mutex::new(HashMap::new())),
             tx,
         }
+    }
+
+    /// Replaces dynamic env vars (e.g., FAL_KEY, ELEVENLABS_API_KEY) injected into spawned CLIs & shells.
+    pub fn set_extra_env(&self, vars: HashMap<String, String>) {
+        *self.extra_env.lock() = vars;
     }
 
     pub fn subscribe(&self) -> broadcast::Receiver<(String, String, String)> {
@@ -163,6 +170,9 @@ impl PtyManager {
         cmd.env("TERM", "xterm-256color");
         cmd.env("COLORTERM", "truecolor");
         cmd.env("FORCE_COLOR", "1");
+        for (k, v) in self.extra_env.lock().iter() {
+            cmd.env(k, v);
+        }
 
         let child = pair
             .slave

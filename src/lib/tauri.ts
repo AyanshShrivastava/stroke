@@ -3,6 +3,7 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
   A2ASnapshot,
   A2AStatus,
+  ApiKeysStatus,
   ChatRouteResult,
   ChatStreamEvent,
   CliStatus,
@@ -202,6 +203,17 @@ export const strokeApi = {
   updateDownloadAndOpen: (info: UpdateInfo) => {
     assertTauri();
     return invoke<string>("update_download_and_open", { info });
+  },
+  getApiKeysStatus: () => {
+    assertTauri();
+    return invoke<ApiKeysStatus>("get_api_keys_status");
+  },
+  saveApiKeys: (input: { falApiKey?: string; elevenlabsApiKey?: string }) => {
+    assertTauri();
+    return invoke<ApiKeysStatus>("save_api_keys", {
+      falApiKey: input.falApiKey ?? null,
+      elevenlabsApiKey: input.elevenlabsApiKey ?? null,
+    });
   },
   onPtyOutput: (cb: (ev: PtyOutputEvent) => void): Promise<UnlistenFn> =>
     listen<PtyOutputEvent>("pty:output", (e) => cb(e.payload)),

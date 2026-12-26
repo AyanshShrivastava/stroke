@@ -5,30 +5,39 @@ import {
   CheckCircle2,
   Download,
   ExternalLink,
+  Eye,
+  EyeOff,
+  Image as ImageIcon,
+  KeyRound,
   Loader2,
   RefreshCw,
   Rocket,
   Terminal,
+  Volume2,
 } from "lucide-react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { strokeApi } from "../lib/tauri";
-import type { AgentId, InstallLogEvent, RuntimeEnvironment } from "../types/stroke";
+import type { AgentId, ApiKeysStatus, InstallLogEvent, RuntimeEnvironment } from "../types/stroke";
 import StrokeLogo from "./StrokeLogo";
 
 interface SetupWizardProps {
   env: RuntimeEnvironment | null;
+  apiKeysStatus: ApiKeysStatus | null;
   upgradingNode: boolean;
   onUpgradeNode: () => Promise<void>;
   onRefreshEnv: () => Promise<void>;
+  onSaveApiKeys: (input: { falApiKey?: string; elevenlabsApiKey?: string }) => Promise<void>;
   onOpenCliOauth: (agentId: AgentId) => Promise<void>;
   onComplete: () => Promise<void>;
 }
 
 export default function SetupWizard({
   env,
+  apiKeysStatus,
   upgradingNode,
   onUpgradeNode,
   onRefreshEnv,
+  onSaveApiKeys,
   onOpenCliOauth,
   onComplete,
 }: SetupWizardProps) {
@@ -37,6 +46,14 @@ export default function SetupWizard({
   const [logs, setLogs] = useState<InstallLogEvent[]>([]);
   const [showLogs, setShowLogs] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // Media API keys (optional) — injected into all 4 CLIs as FAL_KEY & ELEVENLABS_API_KEY
+  const [falKey, setFalKey] = useState("");
+  const [elevenlabsKey, setElevenlabsKey] = useState("");
+  const [showFalKey, setShowFalKey] = useState(false);
+  const [showElevenlabsKey, setShowElevenlabsKey] = useState(false);
+  const [savingKeys, setSavingKeys] = useState(false);
+  const [keysSavedNote, setKeysSavedNote] = useState<string | null>(null);
 
   useEffect(() => {
     let unlisten: (() => void) | undefined;
@@ -91,11 +108,34 @@ export default function SetupWizard({
     }
   };
 
+  const persistTypedKeysIfAny = async (explicit = false) => {
+    const payload: { falApiKey?: string; elevenlabsApiKey?: string } = {};
+    if (falKey.trim()) payload.falApiKey = falKey.trim();
+    if (elevenlabsKey.trim()) payload.elevenlabsApiKey = elevenlabsKey.trim();
+    if (payload.falApiKey === undefined && payload.elevenlabsApiKey === undefined) {
+      if (explicit) setKeysSavedNote("Enter a fal.ai or ElevenLabs key first.");
+      return;
+    }
+    setSavingKeys(true);
+    setKeysSavedNote(null);
+    try {
+      await onSaveApiKeys(payload);
+      setFalKey("");
+      setElevenlabsKey("");
+      setKeysSavedNote("Saved locally (0600) and wired into all 4 CLIs.");
+    } catch (err) {
+      setError(String(err));
+    } finally {
+      setSavingKeys(false);
+    }
+  };
+
   const finishSetup = async () => {
     setError(null);
     setBootstrapping(true);
     setShowLogs(true);
     try {
+      await persistTypedKeysIfAny(false);
       await strokeApi.bootstrapStroke();
       await onComplete();
     } catch (err) {
@@ -110,8 +150,8 @@ export default function SetupWizard({
   const canAutoUpgradeNode = Boolean(env?.brewInstalled || env?.wingetInstalled);
 
   return (
-    <div className="stroke-canvas stroke-hero-aurora stroke-grain flex h-screen w-screen items-center justify-center overflow-y-auto p-6">
-      <div className="relative z-10 w-full max-w-2xl rounded-2xl stroke-surface-card p-8">
+    <div className="stroke-canvas stroke-hero-aurora stroke-grain flex h-screen w-screen items-center justify-center overflow-hidden p-6">
+      <div className="stroke-scrollbar relative z-10 max-h-[calc(100vh-3rem)] w-full max-w-2xl overflow-y-auto rounded-2xl stroke-surface-card p-8">
         <div className="flex items-start justify-between gap-4">
           <div className="space-y-2">
             <StrokeLogo size="md" />
@@ -244,6 +284,148 @@ export default function SetupWizard({
             );
           })}
         </div>
+
+        {/* Image & Audio API Keys (Optional — shared with all 4 CLIs) */}
+        <section
+          aria-label="Image and audio API keys"
+          className="mt-6 space-y-3 rounded-xl border border-[var(--stroke-border)] bg-zinc-50/70 p-4 dark:bg-white/[0.025]"
+        >
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div className="space-y-0.5">
+              <div className="flex items-center gap-2 text-xs font-semibold text-zinc-950 dark:text-white">
+                <KeyRound className="h-3.5 w-3.5 text-indigo-400" />
+                <span>Image & Audio API Keys</span>
+                <span className="rounded-full bg-zinc-200/70 px-1.5 py-0.5 text-[9.5px] font-medium text-zinc-600 dark:bg-white/[0.08] dark:text-zinc-300">
+                  Optional
+                </span>
+              </div>
+              <p className="text-[11px] text-[var(--stroke-ink-muted)]">
+                Saved locally (<code>0600</code>) and injected as <code>FAL_KEY</code> and{" "}
+                <code>ELEVENLABS_API_KEY</code> into Freebuff, OpenCode, Freepi, and Kilo so all four CLIs can
+                generate images, sound effects, and voice audio.
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={savingKeys || (!falKey.trim() && !elevenlabsKey.trim())}
+              onClick={() => void persistTypedKeysIfAny(true)}
+              className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md border border-[var(--stroke-border)] px-2.5 text-[11px] font-medium hover:bg-zinc-100 disabled:opacity-45 dark:hover:bg-white/[0.06] cursor-pointer"
+            >
+              {savingKeys && <Loader2 className="h-3 w-3 animate-spin" />}
+              <span>Save Keys</span>
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 pt-1 sm:grid-cols-2">
+            {/* fal.ai */}
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <label
+                  htmlFor="setup-fal-key"
+                  className="inline-flex items-center gap-1.5 text-[11.5px] font-medium text-zinc-900 dark:text-zinc-100"
+                >
+                  <ImageIcon className="h-3.5 w-3.5 text-[var(--stroke-ink-muted)]" />
+                  <span>fal.ai API Key</span>
+                </label>
+                <button
+                  type="button"
+                  onClick={() => void openUrl("https://fal.ai/dashboard/keys")}
+                  className="inline-flex items-center gap-0.5 text-[10.5px] text-[var(--stroke-ink-muted)] hover:text-zinc-950 dark:hover:text-white cursor-pointer"
+                >
+                  <span>Get key</span>
+                  <ExternalLink className="h-2.5 w-2.5" />
+                </button>
+              </div>
+              <div className="relative">
+                <input
+                  id="setup-fal-key"
+                  type={showFalKey ? "text" : "password"}
+                  autoComplete="off"
+                  value={falKey}
+                  onChange={(e) => setFalKey(e.target.value)}
+                  placeholder={
+                    apiKeysStatus?.hasFalKey
+                      ? `Saved (${apiKeysStatus.falKeyMasked})`
+                      : "FAL_KEY (images & media)"
+                  }
+                  className="h-9 w-full rounded-lg border border-[var(--stroke-border)] bg-white pl-3 pr-9 font-mono text-[11.5px] placeholder:text-[var(--stroke-ink-muted)]/80 dark:bg-zinc-950/70"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowFalKey((v) => !v)}
+                  aria-label={showFalKey ? "Hide fal.ai API key" : "Show fal.ai API key"}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1 text-[var(--stroke-ink-muted)] hover:text-zinc-950 dark:hover:text-white cursor-pointer"
+                >
+                  {showFalKey ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                </button>
+              </div>
+              <div className="text-[10px] text-[var(--stroke-ink-muted)]">
+                {apiKeysStatus?.hasFalKey ? "✓ Configured for all 4 CLIs" : "Images, sprites, textures & video"}
+              </div>
+            </div>
+
+            {/* ElevenLabs */}
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <label
+                  htmlFor="setup-elevenlabs-key"
+                  className="inline-flex items-center gap-1.5 text-[11.5px] font-medium text-zinc-900 dark:text-zinc-100"
+                >
+                  <Volume2 className="h-3.5 w-3.5 text-[var(--stroke-ink-muted)]" />
+                  <span>ElevenLabs API Key</span>
+                </label>
+                <button
+                  type="button"
+                  onClick={() => void openUrl("https://elevenlabs.io/app/settings/api-keys")}
+                  className="inline-flex items-center gap-0.5 text-[10.5px] text-[var(--stroke-ink-muted)] hover:text-zinc-950 dark:hover:text-white cursor-pointer"
+                >
+                  <span>Get key</span>
+                  <ExternalLink className="h-2.5 w-2.5" />
+                </button>
+              </div>
+              <div className="relative">
+                <input
+                  id="setup-elevenlabs-key"
+                  type={showElevenlabsKey ? "text" : "password"}
+                  autoComplete="off"
+                  value={elevenlabsKey}
+                  onChange={(e) => setElevenlabsKey(e.target.value)}
+                  placeholder={
+                    apiKeysStatus?.hasElevenlabsKey
+                      ? `Saved (${apiKeysStatus.elevenlabsKeyMasked})`
+                      : "ELEVENLABS_API_KEY (SFX & voice)"
+                  }
+                  className="h-9 w-full rounded-lg border border-[var(--stroke-border)] bg-white pl-3 pr-9 font-mono text-[11.5px] placeholder:text-[var(--stroke-ink-muted)]/80 dark:bg-zinc-950/70"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowElevenlabsKey((v) => !v)}
+                  aria-label={
+                    showElevenlabsKey ? "Hide ElevenLabs API key" : "Show ElevenLabs API key"
+                  }
+                  className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1 text-[var(--stroke-ink-muted)] hover:text-zinc-950 dark:hover:text-white cursor-pointer"
+                >
+                  {showElevenlabsKey ? (
+                    <EyeOff className="h-3.5 w-3.5" />
+                  ) : (
+                    <Eye className="h-3.5 w-3.5" />
+                  )}
+                </button>
+              </div>
+              <div className="text-[10px] text-[var(--stroke-ink-muted)]">
+                {apiKeysStatus?.hasElevenlabsKey
+                  ? "✓ Configured for all 4 CLIs"
+                  : "Sound effects, music & character voices"}
+              </div>
+            </div>
+          </div>
+
+          {keysSavedNote && (
+            <div className="text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
+              {keysSavedNote}
+            </div>
+          )}
+        </section>
 
         {error && (
           <div

@@ -1,7 +1,7 @@
 {
   "name": "stroke-desktop",
   "private": true,
-  "version": "1.1.0",
+  "version": "1.1.1",
   "type": "module",
   "description": "Stroke — Desktop multi-agent game-dev studio wrapping Freebuff, OpenCode, Freepi & Kilo with hidden A2A collaboration, unified MCP sync, and 403 pre-loaded skills.",
   "scripts": {

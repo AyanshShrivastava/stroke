@@ -6,6 +6,7 @@ import type {
   A2ASnapshot,
   A2AStatus,
   AgentId,
+  ApiKeysStatus,
   AppView,
   ChatMessage,
   PtySessionInfo,
@@ -148,6 +149,7 @@ function MainStrokeApp() {
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [composerPrefill, setComposerPrefill] = useState<string | null>(null);
   const [upgradingNode, setUpgradingNode] = useState(false);
+  const [apiKeysStatus, setApiKeysStatus] = useState<ApiKeysStatus | null>(null);
 
   // Updater state
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
@@ -203,6 +205,20 @@ function MainStrokeApp() {
     if (!inTauri) return;
     setSkills(await strokeApi.skillsList());
   }, [inTauri]);
+
+  const refreshApiKeys = useCallback(async () => {
+    if (!inTauri) return;
+    setApiKeysStatus(await strokeApi.getApiKeysStatus());
+  }, [inTauri]);
+
+  const handleSaveApiKeys = useCallback(
+    async (input: { falApiKey?: string; elevenlabsApiKey?: string }) => {
+      if (!inTauri) return;
+      const next = await strokeApi.saveApiKeys(input);
+      setApiKeysStatus(next);
+    },
+    [inTauri]
+  );
 
   const refreshPtys = useCallback(async () => {
     if (!inTauri) return;
@@ -269,7 +285,13 @@ function MainStrokeApp() {
         workspaceLoadedRef.current = true;
       }
 
-      await Promise.all([refreshEnv(), refreshSkills(), refreshMcp(), refreshPtys()]);
+      await Promise.all([
+        refreshEnv(),
+        refreshSkills(),
+        refreshMcp(),
+        refreshPtys(),
+        refreshApiKeys(),
+      ]);
 
       // Auto-restart A2A Hub on launch when configured and setup is complete
       if (s.setupCompleted && s.autoStartA2a) {
@@ -298,7 +320,7 @@ function MainStrokeApp() {
         }
       }
     })();
-  }, [inTauri, refreshEnv, refreshSkills, refreshMcp, refreshA2a, refreshPtys, runUpdateCheck, runDownloadUpdate, showToast]);
+  }, [inTauri, refreshEnv, refreshSkills, refreshMcp, refreshA2a, refreshPtys, refreshApiKeys, runUpdateCheck, runDownloadUpdate, showToast]);
 
   // Debounced persistence of projects & conversations into workspace.json + <workspace>/.stroke/workspace.json
   useEffect(() => {
@@ -610,9 +632,11 @@ function MainStrokeApp() {
     return (
       <SetupWizard
         env={env}
+        apiKeysStatus={apiKeysStatus}
         upgradingNode={upgradingNode}
         onUpgradeNode={handleUpgradeNode}
         onRefreshEnv={refreshEnv}
+        onSaveApiKeys={handleSaveApiKeys}
         onOpenCliOauth={async (id) => {
           await handleLaunchAgent(id, true, true);
         }}
@@ -620,7 +644,13 @@ function MainStrokeApp() {
           const s = await strokeApi.getSettings();
           setSettings(s);
           setShowSetup(false);
-          await Promise.all([refreshSkills(), refreshMcp(), refreshA2a(), refreshEnv()]);
+          await Promise.all([
+            refreshSkills(),
+            refreshMcp(),
+            refreshA2a(),
+            refreshEnv(),
+            refreshApiKeys(),
+          ]);
         }}
       />
     );
@@ -693,6 +723,7 @@ function MainStrokeApp() {
               onBackToChat={() => setActiveView("chat")}
               settings={settings}
               env={env}
+              apiKeysStatus={apiKeysStatus}
               a2aStatus={a2aStatus}
               a2aSnapshot={a2aSnapshot}
               sessions={sessions}
@@ -704,6 +735,7 @@ function MainStrokeApp() {
               downloadingUpdate={downloadingUpdate}
               upgradingNode={upgradingNode}
               onSave={handleSaveSettings}
+              onSaveApiKeys={handleSaveApiKeys}
               onApplyA2aPort={handleApplyA2aPort}
               onPickWorkspace={handlePickWorkspace}
               onReopenSetup={() => setShowSetup(true)}

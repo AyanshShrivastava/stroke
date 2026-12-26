@@ -346,3 +346,11 @@ export interface UpdateProgressEvent {
   done: boolean;
   path: string | null;
 }
+
+export interface ApiKeysStatus {
+  hasFalKey: boolean;
+  falKeyMasked: string | null;
+  hasElevenlabsKey: boolean;
+  elevenlabsKeyMasked: string | null;
+  storagePath: string;
+}

@@ -1,4 +1,5 @@
 mod a2a_manager;
+mod api_keys;
 mod cli_manager;
 mod commands;
 mod mcp_sync;
@@ -45,8 +46,12 @@ pub fn run() {
             let _ = std::fs::create_dir_all(&app_data_dir);
 
             let settings = AppState::load_settings(&app_data_dir);
+            let pty = Arc::new(PtyManager::new());
+            let stored_keys = api_keys::load_api_keys(&app_data_dir);
+            pty.set_extra_env(api_keys::to_env_map(&stored_keys));
+
             let state = AppState {
-                pty: Arc::new(PtyManager::new()),
+                pty,
                 a2a: Arc::new(A2AManager::new()),
                 orchestrator: Arc::new(Orchestrator::new()),
                 settings: Arc::new(Mutex::new(settings)),
@@ -120,6 +125,8 @@ pub fn run() {
             commands::attach_image_png,
             commands::update_check,
             commands::update_download_and_open,
+            commands::get_api_keys_status,
+            commands::save_api_keys,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Stroke desktop app")

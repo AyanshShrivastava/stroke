@@ -1,4 +1,5 @@
 use crate::a2a_manager::A2AStatus;
+use crate::api_keys::{load_api_keys, save_api_keys as persist_api_keys, status_from_keys, to_env_map, ApiKeysStatus};
 use crate::cli_manager::{
     detect_environment, install_cli, upgrade_node_latest, CliStatus, RuntimeEnvironment,
 };
@@ -462,4 +463,21 @@ pub async fn update_check() -> Result<UpdateInfo, String> {
 #[tauri::command]
 pub async fn update_download_and_open(app: AppHandle, info: UpdateInfo) -> Result<String, String> {
     download_and_launch_update(&app, &info).await
+}
+
+#[tauri::command]
+pub fn get_api_keys_status(state: State<'_, AppState>) -> ApiKeysStatus {
+    let keys = load_api_keys(&state.app_data_dir);
+    status_from_keys(&state.app_data_dir, &keys)
+}
+
+#[tauri::command]
+pub fn save_api_keys(
+    state: State<'_, AppState>,
+    fal_api_key: Option<String>,
+    elevenlabs_api_key: Option<String>,
+) -> Result<ApiKeysStatus, String> {
+    let saved = persist_api_keys(&state.app_data_dir, fal_api_key, elevenlabs_api_key)?;
+    state.pty.set_extra_env(to_env_map(&saved));
+    Ok(status_from_keys(&state.app_data_dir, &saved))
 }

@@ -56,6 +56,7 @@ When you install any CLI inside Stroke:
 1. All **403 bundled game-dev skills** are synced automatically (custom skills marked `.stroke-custom` are preserved across updates).
 2. The CLI's interactive **OAuth / sign-in terminal window opens automatically** so it works immediately.
 3. **MCP servers start at 0** — Stroke never scrapes or pre-fills your existing MCP configs.
+4. Optional **fal.ai** (`FAL_KEY`) and **ElevenLabs** (`ELEVENLABS_API_KEY`) API keys configured in the Setup Wizard (scroll below the 4 CLIs) or **Settings → General** are stored locally (`0600`) and injected into all 4 CLIs for image, SFX, and voice generation.
 
 ---
 

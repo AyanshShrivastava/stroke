@@ -7,7 +7,11 @@ import {
   CheckCircle2,
   Download,
   ExternalLink,
+  Eye,
+  EyeOff,
   FolderOpen,
+  Image as ImageIcon,
+  KeyRound,
   Loader2,
   Network,
   Play,
@@ -17,6 +21,7 @@ import {
   SlidersHorizontal,
   TerminalSquare,
   Trash2,
+  Volume2,
 } from "lucide-react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { strokeApi } from "../lib/tauri";
@@ -24,6 +29,7 @@ import type {
   A2ASnapshot,
   A2AStatus,
   AgentId,
+  ApiKeysStatus,
   McpSyncSummary,
   PtySessionInfo,
   RuntimeEnvironment,
@@ -45,6 +51,7 @@ interface SettingsViewProps {
   onBackToChat: () => void;
   settings: StrokeSettings;
   env: RuntimeEnvironment | null;
+  apiKeysStatus: ApiKeysStatus | null;
   a2aStatus: A2AStatus | null;
   a2aSnapshot: A2ASnapshot | null;
   sessions: PtySessionInfo[];
@@ -56,6 +63,7 @@ interface SettingsViewProps {
   downloadingUpdate: boolean;
   upgradingNode: boolean;
   onSave: (next: StrokeSettings) => Promise<void>;
+  onSaveApiKeys: (input: { falApiKey?: string; elevenlabsApiKey?: string }) => Promise<void>;
   onApplyA2aPort: (port: number) => Promise<void>;
   onPickWorkspace: () => Promise<void>;
   onReopenSetup: () => void;
@@ -100,6 +108,7 @@ export default function SettingsView(props: SettingsViewProps) {
     onBackToChat,
     settings,
     env,
+    apiKeysStatus,
     a2aStatus,
     a2aSnapshot,
     sessions,
@@ -111,6 +120,7 @@ export default function SettingsView(props: SettingsViewProps) {
     downloadingUpdate,
     upgradingNode,
     onSave,
+    onSaveApiKeys,
     onApplyA2aPort,
     onPickWorkspace,
     onReopenSetup,
@@ -142,6 +152,30 @@ export default function SettingsView(props: SettingsViewProps) {
   const [applyingPort, setApplyingPort] = useState(false);
   const [updatingA2a, setUpdatingA2a] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [falDraft, setFalDraft] = useState("");
+  const [elDraft, setElDraft] = useState("");
+  const [showFal, setShowFal] = useState(false);
+  const [showEl, setShowEl] = useState(false);
+  const [savingKeys, setSavingKeys] = useState(false);
+
+  const handleSaveMediaKeys = async () => {
+    const payload: { falApiKey?: string; elevenlabsApiKey?: string } = {};
+    if (falDraft.trim()) payload.falApiKey = falDraft.trim();
+    if (elDraft.trim()) payload.elevenlabsApiKey = elDraft.trim();
+    if (!payload.falApiKey && !payload.elevenlabsApiKey) return;
+    setSavingKeys(true);
+    setNotice(null);
+    try {
+      await onSaveApiKeys(payload);
+      setFalDraft("");
+      setElDraft("");
+      setNotice("Media API keys saved (0600). New/restarted CLI windows inherit FAL_KEY and ELEVENLABS_API_KEY.");
+    } catch (e) {
+      setNotice(`Could not save API keys: ${String(e)}`);
+    } finally {
+      setSavingKeys(false);
+    }
+  };
 
   const handleApplyPort = async () => {
     const parsed = Number(portDraft);
@@ -404,6 +438,134 @@ export default function SettingsView(props: SettingsViewProps) {
 
                 {/* Maintenance */}
                 <section className="stroke-surface-card space-y-3 rounded-2xl p-5">
+                  <div className="flex items-start justify-between gap-3">
+                    <div>
+                      <h3 className="flex items-center gap-2 font-display text-sm font-semibold">
+                        <KeyRound className="h-3.5 w-3.5 text-indigo-400" />
+                        <span>Image & Audio API Keys</span>
+                      </h3>
+                      <p className="mt-0.5 text-[11px] text-[var(--stroke-ink-muted)]">
+                        Stored locally (<code>0600</code>) and injected as <code>FAL_KEY</code> &amp;{" "}
+                        <code>ELEVENLABS_API_KEY</code> into all 4 CLIs.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={savingKeys || (!falDraft.trim() && !elDraft.trim())}
+                      onClick={() => void handleSaveMediaKeys()}
+                      className="stroke-primary-gradient inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-3 text-xs font-semibold disabled:opacity-45 cursor-pointer"
+                    >
+                      {savingKeys && <Loader2 className="h-3 w-3 animate-spin" />}
+                      <span>Save Keys</span>
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-3 pt-1 sm:grid-cols-2">
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between text-[11.5px]">
+                        <span className="inline-flex items-center gap-1.5 font-medium">
+                          <ImageIcon className="h-3.5 w-3.5 text-[var(--stroke-ink-muted)]" />
+                          fal.ai API Key
+                        </span>
+                        <div className="flex items-center gap-2">
+                          {apiKeysStatus?.hasFalKey && (
+                            <button
+                              type="button"
+                              onClick={() => void onSaveApiKeys({ falApiKey: "" })}
+                              className="text-[10.5px] text-red-500 hover:underline cursor-pointer"
+                            >
+                              Clear
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => void openUrl("https://fal.ai/dashboard/keys")}
+                            className="inline-flex items-center gap-0.5 text-[10.5px] text-[var(--stroke-ink-muted)] hover:text-zinc-950 dark:hover:text-white cursor-pointer"
+                          >
+                            Get key <ExternalLink className="h-2.5 w-2.5" />
+                          </button>
+                        </div>
+                      </div>
+                      <div className="relative">
+                        <input
+                          type={showFal ? "text" : "password"}
+                          autoComplete="off"
+                          value={falDraft}
+                          onChange={(e) => setFalDraft(e.target.value)}
+                          placeholder={
+                            apiKeysStatus?.hasFalKey
+                              ? `Saved (${apiKeysStatus.falKeyMasked})`
+                              : "Enter FAL_KEY"
+                          }
+                          className="h-8.5 w-full rounded-lg border border-[var(--stroke-border)] bg-transparent pl-3 pr-9 font-mono text-[11.5px]"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowFal((v) => !v)}
+                          aria-label={showFal ? "Hide fal.ai API key" : "Show fal.ai API key"}
+                          className="absolute right-2 top-1/2 -translate-y-1/2 text-[var(--stroke-ink-muted)] hover:text-zinc-950 dark:hover:text-white cursor-pointer"
+                        >
+                          {showFal ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between text-[11.5px]">
+                        <span className="inline-flex items-center gap-1.5 font-medium">
+                          <Volume2 className="h-3.5 w-3.5 text-[var(--stroke-ink-muted)]" />
+                          ElevenLabs API Key
+                        </span>
+                        <div className="flex items-center gap-2">
+                          {apiKeysStatus?.hasElevenlabsKey && (
+                            <button
+                              type="button"
+                              onClick={() => void onSaveApiKeys({ elevenlabsApiKey: "" })}
+                              className="text-[10.5px] text-red-500 hover:underline cursor-pointer"
+                            >
+                              Clear
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => void openUrl("https://elevenlabs.io/app/settings/api-keys")}
+                            className="inline-flex items-center gap-0.5 text-[10.5px] text-[var(--stroke-ink-muted)] hover:text-zinc-950 dark:hover:text-white cursor-pointer"
+                          >
+                            Get key <ExternalLink className="h-2.5 w-2.5" />
+                          </button>
+                        </div>
+                      </div>
+                      <div className="relative">
+                        <input
+                          type={showEl ? "text" : "password"}
+                          autoComplete="off"
+                          value={elDraft}
+                          onChange={(e) => setElDraft(e.target.value)}
+                          placeholder={
+                            apiKeysStatus?.hasElevenlabsKey
+                              ? `Saved (${apiKeysStatus.elevenlabsKeyMasked})`
+                              : "Enter ELEVENLABS_API_KEY"
+                          }
+                          className="h-8.5 w-full rounded-lg border border-[var(--stroke-border)] bg-transparent pl-3 pr-9 font-mono text-[11.5px]"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowEl((v) => !v)}
+                          aria-label={showEl ? "Hide ElevenLabs API key" : "Show ElevenLabs API key"}
+                          className="absolute right-2 top-1/2 -translate-y-1/2 text-[var(--stroke-ink-muted)] hover:text-zinc-950 dark:hover:text-white cursor-pointer"
+                        >
+                          {showEl ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                  <p className="text-[10.5px] text-[var(--stroke-ink-muted)]">
+                    Restart any currently open CLI window so it picks up updated keys.
+                  </p>
+                </section>
+
+                {/* Maintenance */}
+                <section className="stroke-surface-card space-y-3 rounded-2xl p-5">
                   <h3 className="font-display text-sm font-semibold">Setup</h3>
                   <p className="text-xs text-[var(--stroke-ink-muted)]">
                     Desktop-only release (.dmg, .exe/.msi, Linux .AppImage/.deb/.rpm). Chats and projects persist to{" "}
@@ -645,7 +807,7 @@ export default function SettingsView(props: SettingsViewProps) {
                       <div className="text-sm font-semibold">
                         {updateInfo?.updateAvailable
                           ? `Stroke v${updateInfo.latestVersion} is available`
-                          : `Stroke v${updateInfo?.currentVersion ?? "1.1.0"}`}
+                          : `Stroke v${updateInfo?.currentVersion ?? "1.1.1"}`}
                       </div>
                       <p className="mt-1 text-xs text-[var(--stroke-ink-muted)]">
                         {updateInfo?.updateAvailable
