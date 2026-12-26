@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag (e.g. v1.0.1)"
+        description: "Release tag (e.g. v1.1.0)"
         required: true
-        default: "v1.0.1"
+        default: "v1.1.0"
 
 permissions:
   contents: write
@@ -39,7 +39,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
 
       - name: Install Linux Tauri build dependencies
@@ -81,7 +81,7 @@ jobs:
             - **Windows:** Download the `-setup.exe` (NSIS) or `.msi` installer.
             - **Linux:** Download `.AppImage`, `.deb`, or `.rpm`.
 
-            Stroke is desktop-only (no standalone CLI or web app). On first launch it sets up **Freebuff**, **OpenCode**, **Freepi**, and **Kilo**, syncs all **403 pre-loaded game-dev skills**, registers unified **MCP servers**, and runs your bundled offline **A2A Hub**.
+            Stroke is desktop-only (no standalone CLI or web app). On first launch it sets up **Freebuff**, **OpenCode**, **Freepi**, and **Kilo**, syncs **403 pre-loaded game-dev skills**, opens each CLI's OAuth/sign-in window on install, keeps MCP servers starting at 0 until you add your own, persists projects/chats to your workspace, supports screen sharing (`+` button), and checks GitHub Releases for updates automatically. (First-run A2A Hub setup fetches npm dependencies once.)
           releaseDraft: false
           prerelease: false
           args: ${{ matrix.args }}

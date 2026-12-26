@@ -1,9 +1,13 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
+use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::io::{BufRead, BufReader};
+use std::thread;
 use tauri::{AppHandle, Emitter};
+
+pub const FREEPI_MIN_NODE: (u64, u64, u64) = (22, 15, 0);
+pub const RECOMMENDED_NODE_MAJOR: u64 = 24;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -37,6 +41,8 @@ pub struct CliStatus {
     pub docs_url: String,
     pub login_command: Vec<String>,
     pub has_npx_fallback: bool,
+    pub min_node_version: Option<String>,
+    pub node_compatible: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -47,16 +53,34 @@ pub struct RuntimeEnvironment {
     pub node_installed: bool,
     pub node_version: Option<String>,
     pub node_path: Option<String>,
+    pub node_meets_freepi: bool,
+    pub node_is_latest_lts: bool,
     pub npm_installed: bool,
     pub npm_version: Option<String>,
     pub npm_path: Option<String>,
     pub npx_path: Option<String>,
     pub git_installed: bool,
+    pub brew_installed: bool,
+    pub winget_installed: bool,
     pub clis: Vec<CliStatus>,
 }
 
 pub fn home_dir() -> PathBuf {
     dirs::home_dir().unwrap_or_else(|| PathBuf::from("."))
+}
+
+pub fn parse_node_semver(raw: &str) -> Option<(u64, u64, u64)> {
+    let trimmed = raw.trim().trim_start_matches('v').trim_start_matches('V');
+    let core = trimmed.split(['-', '+']).next()?;
+    let mut parts = core.split('.');
+    let major = parts.next()?.parse().ok()?;
+    let minor = parts.next().unwrap_or("0").parse().ok()?;
+    let patch = parts.next().unwrap_or("0").parse().ok()?;
+    Some((major, minor, patch))
+}
+
+pub fn meets_version(raw: Option<&str>, min: (u64, u64, u64)) -> bool {
+    raw.and_then(parse_node_semver).map(|v| v >= min).unwrap_or(false)
 }
 
 pub fn cli_specs() -> Vec<CliSpec> {
@@ -67,7 +91,8 @@ pub fn cli_specs() -> Vec<CliSpec> {
     let opencode_skills = home.join(".config").join("opencode").join("skills").to_string_lossy().to_string();
     let freepi_cfg = home.join(".free-pi").join("agent").join("mcp.json").to_string_lossy().to_string();
     let kilo_cfg = home.join(".config").join("kilo").join("kilo.jsonc").to_string_lossy().to_string();
-    let kilo_skills = home.join(".config").join("kilo").join("skills").to_string_lossy().to_string();
+    // Documented Kilo global skills directory is ~/.kilo/skills (and Kilo also reads ~/.agents/skills)
+    let kilo_skills = home.join(".kilo").join("skills").to_string_lossy().to_string();
 
     vec![
         CliSpec {
@@ -75,8 +100,8 @@ pub fn cli_specs() -> Vec<CliSpec> {
             name: "Freebuff".into(),
             npm_package: "freebuff".into(),
             binary_names: vec!["freebuff".into()],
-            description: "Primary lead agent — answers simple prompts directly and escalates complex tasks into the A2A peer team.".into(),
-            role: "Lead Router & Fast Builder".into(),
+            description: "Primary lead agent — answers simple prompts directly and joins A2A on complex builds.".into(),
+            role: "Lead Agent & Fast Builder".into(),
             config_path: freebuff_cfg,
             skills_path: agents_skills.clone(),
             login_command: vec!["freebuff".into(), "login".into()],
@@ -88,7 +113,7 @@ pub fn cli_specs() -> Vec<CliSpec> {
             name: "OpenCode".into(),
             npm_package: "@opencode/cli".into(),
             binary_names: vec!["opencode".into(), "opencode2".into()],
-            description: "MIT terminal coding agent with rotating free hosted models, 200+ providers, and local model support.".into(),
+            description: "MIT terminal coding agent with rotating free hosted models, 200+ providers, and local models.".into(),
             role: "Multi-File Engineer & Reviewer".into(),
             config_path: opencode_cfg,
             skills_path: opencode_skills,
@@ -101,7 +126,7 @@ pub fn cli_specs() -> Vec<CliSpec> {
             name: "Freepi".into(),
             npm_package: "free-pi-cli".into(),
             binary_names: vec!["free-pi-cli".into()],
-            description: "MIT terminal-first agent with free-tier DeepSeek allowances and Streamable HTTP MCP support.".into(),
+            description: "MIT terminal-first agent with free-tier allowances and Streamable HTTP MCP support (requires Node 22.15+).".into(),
             role: "Systems & Game-Logic Peer".into(),
             config_path: freepi_cfg,
             skills_path: agents_skills,
@@ -114,7 +139,7 @@ pub fn cli_specs() -> Vec<CliSpec> {
             name: "Kilo".into(),
             npm_package: "@kilocode/cli".into(),
             binary_names: vec!["kilo".into(), "kilocode".into()],
-            description: "Open-source CLI/IDE agent with Kilo Auto Free routing and BYOK/multi-provider workflows.".into(),
+            description: "Open-source CLI/IDE agent with Kilo Auto Free routing and BYOK workflows.".into(),
             role: "Architect & QA Verifier".into(),
             config_path: kilo_cfg,
             skills_path: kilo_skills,
@@ -162,7 +187,6 @@ pub fn augmented_path() -> String {
         ] {
             push_dir(home.join(rel));
         }
-        // Scan nvm node versions (newest first)
         let nvm_versions = home.join(".nvm/versions/node");
         if let Ok(entries) = std::fs::read_dir(nvm_versions) {
             let mut vers: Vec<PathBuf> = entries
@@ -242,23 +266,20 @@ fn is_executable(p: &Path) -> bool {
 }
 
 fn read_version(bin: &Path, args: &[&str]) -> Option<String> {
-    let mut cmd = Command::new(bin);
-    cmd.args(args)
+    let output = Command::new(bin)
+        .args(args)
         .env("PATH", augmented_path())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    let output = cmd.output().ok()?;
+        .stderr(Stdio::piped())
+        .output()
+        .ok()?;
     let text = if output.stdout.is_empty() {
         String::from_utf8_lossy(&output.stderr).to_string()
     } else {
         String::from_utf8_lossy(&output.stdout).to_string()
     };
     let line = text.lines().find(|l| !l.trim().is_empty())?.trim().to_string();
-    if line.len() > 64 {
-        Some(line[..64].to_string())
-    } else {
-        Some(line)
-    }
+    Some(if line.len() > 64 { line[..64].to_string() } else { line })
 }
 
 pub fn detect_environment() -> RuntimeEnvironment {
@@ -266,15 +287,20 @@ pub fn detect_environment() -> RuntimeEnvironment {
     let npm_bin = find_binary("npm");
     let npx_bin = find_binary("npx");
     let git_bin = find_binary("git");
+    let brew_bin = find_binary("brew");
+    let winget_bin = find_binary("winget");
 
     let node_version = node_bin.as_deref().and_then(|p| read_version(p, &["--version"]));
     let npm_version = npm_bin.as_deref().and_then(|p| read_version(p, &["--version"]));
+    let node_meets_freepi = meets_version(node_version.as_deref(), FREEPI_MIN_NODE);
+    let node_is_latest_lts = meets_version(node_version.as_deref(), (RECOMMENDED_NODE_MAJOR, 0, 0));
 
     let clis = cli_specs()
         .into_iter()
         .map(|spec| {
             let found = spec.binary_names.iter().find_map(|b| find_binary(b));
             let version = found.as_deref().and_then(|p| read_version(p, &["--version"]));
+            let is_freepi = spec.id == "freepi";
             CliStatus {
                 id: spec.id,
                 name: spec.name,
@@ -289,6 +315,16 @@ pub fn detect_environment() -> RuntimeEnvironment {
                 docs_url: spec.docs_url,
                 login_command: spec.login_command,
                 has_npx_fallback: spec.fallback_npx.is_some(),
+                min_node_version: if is_freepi {
+                    Some("22.15.0".into())
+                } else {
+                    Some("20.0.0".into())
+                },
+                node_compatible: if is_freepi {
+                    node_meets_freepi
+                } else {
+                    meets_version(node_version.as_deref(), (20, 0, 0))
+                },
             }
         })
         .collect();
@@ -299,11 +335,15 @@ pub fn detect_environment() -> RuntimeEnvironment {
         node_installed: node_bin.is_some(),
         node_version,
         node_path: node_bin.map(|p| p.to_string_lossy().to_string()),
+        node_meets_freepi,
+        node_is_latest_lts,
         npm_installed: npm_bin.is_some(),
         npm_version,
         npm_path: npm_bin.map(|p| p.to_string_lossy().to_string()),
         npx_path: npx_bin.map(|p| p.to_string_lossy().to_string()),
         git_installed: git_bin.is_some(),
+        brew_installed: brew_bin.is_some(),
+        winget_installed: winget_bin.is_some(),
         clis,
     }
 }
@@ -317,59 +357,116 @@ pub struct InstallLogEvent {
     pub ok: Option<bool>,
 }
 
-/// Strictly installs only allowlisted npm packages for our 4 CLIs — never arbitrary strings.
-pub fn install_cli(app: &AppHandle, cli_id: &str) -> Result<CliStatus, String> {
-    let spec = spec_by_id(cli_id).ok_or_else(|| format!("Unknown CLI id: {cli_id}"))?;
-    let npm_bin = find_binary("npm").ok_or_else(|| {
-        "Node.js / npm was not found on this computer. Install Node.js 20+ from https://nodejs.org and click Retry.".to_string()
-    })?;
-
-    let emit_line = |line: String, done: bool, ok: Option<bool>| {
-        let _ = app.emit(
-            "setup:log",
-            InstallLogEvent {
-                target: cli_id.to_string(),
-                line,
-                done,
-                ok,
-            },
-        );
-    };
-
-    emit_line(format!("Installing {} via npm install -g {} ...", spec.name, spec.npm_package), false, None);
-
-    let mut cmd = Command::new(&npm_bin);
-    cmd.args(["install", "-g", "--no-audit", "--no-fund", &spec.npm_package])
-        .env("PATH", augmented_path())
+fn spawn_and_drain(
+    app: &AppHandle,
+    target: &str,
+    mut cmd: Command,
+) -> Result<std::process::ExitStatus, String> {
+    cmd.env("PATH", augmented_path())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
 
     let mut child = cmd
         .spawn()
-        .map_err(|e| format!("Failed to spawn npm for {}: {e}", spec.name))?;
+        .map_err(|e| format!("Failed spawning installer for {target}: {e}"))?;
 
-    if let Some(stdout) = child.stdout.take() {
-        for line in BufReader::new(stdout).lines().flatten() {
-            if !line.trim().is_empty() {
-                emit_line(line, false, None);
+    // Drain stdout and stderr concurrently so OS pipes can never deadlock.
+    let stdout = child.stdout.take();
+    let stderr = child.stderr.take();
+
+    let app_out = app.clone();
+    let target_out = target.to_string();
+    let out_handle = thread::spawn(move || {
+        if let Some(pipe) = stdout {
+            for line in BufReader::new(pipe).lines().flatten() {
+                if !line.trim().is_empty() {
+                    let _ = app_out.emit(
+                        "setup:log",
+                        InstallLogEvent {
+                            target: target_out.clone(),
+                            line,
+                            done: false,
+                            ok: None,
+                        },
+                    );
+                }
             }
         }
-    }
-    if let Some(stderr) = child.stderr.take() {
-        for line in BufReader::new(stderr).lines().flatten() {
-            if !line.trim().is_empty() {
-                emit_line(line, false, None);
+    });
+
+    let app_err = app.clone();
+    let target_err = target.to_string();
+    let err_handle = thread::spawn(move || {
+        if let Some(pipe) = stderr {
+            for line in BufReader::new(pipe).lines().flatten() {
+                if !line.trim().is_empty() {
+                    let _ = app_err.emit(
+                        "setup:log",
+                        InstallLogEvent {
+                            target: target_err.clone(),
+                            line,
+                            done: false,
+                            ok: None,
+                        },
+                    );
+                }
             }
         }
-    }
+    });
 
     let status = child
         .wait()
-        .map_err(|e| format!("Failed waiting for npm install ({}): {e}", spec.name))?;
+        .map_err(|e| format!("Failed waiting for {target} installer: {e}"))?;
+    let _ = out_handle.join();
+    let _ = err_handle.join();
+    Ok(status)
+}
 
+/// Strictly installs only allowlisted npm packages for our 4 CLIs and enforces Node minimum version.
+pub fn install_cli(app: &AppHandle, cli_id: &str) -> Result<CliStatus, String> {
+    let spec = spec_by_id(cli_id).ok_or_else(|| format!("Unknown CLI id: {cli_id}"))?;
+    let node_bin = find_binary("node").ok_or_else(|| {
+        "Node.js was not found. Install the latest Node.js (22.15+ / 24 LTS) and retry.".to_string()
+    })?;
+    let node_ver = read_version(&node_bin, &["--version"]);
+
+    if cli_id == "freepi" && !meets_version(node_ver.as_deref(), FREEPI_MIN_NODE) {
+        return Err(format!(
+            "Freepi requires Node.js 22.15.0 or newer (found {}). Upgrade Node.js in Settings → General first.",
+            node_ver.unwrap_or_else(|| "unknown".into())
+        ));
+    }
+
+    let npm_bin = find_binary("npm").ok_or_else(|| {
+        "npm was not found alongside Node.js. Install the latest Node.js and retry.".to_string()
+    })?;
+
+    let _ = app.emit(
+        "setup:log",
+        InstallLogEvent {
+            target: cli_id.to_string(),
+            line: format!("Installing {} via npm install -g {}@latest ...", spec.name, spec.npm_package),
+            done: false,
+            ok: None,
+        },
+    );
+
+    let pkg_latest = format!("{}@latest", spec.npm_package);
+    let mut cmd = Command::new(&npm_bin);
+    cmd.args(["install", "-g", "--no-audit", "--no-fund", &pkg_latest]);
+
+    let status = spawn_and_drain(app, cli_id, cmd)?;
     if !status.success() {
-        let msg = format!("npm install -g {} exited with {}", spec.npm_package, status);
-        emit_line(msg.clone(), true, Some(false));
+        let msg = format!("npm install -g {pkg_latest} exited with {status}");
+        let _ = app.emit(
+            "setup:log",
+            InstallLogEvent {
+                target: cli_id.to_string(),
+                line: msg.clone(),
+                done: true,
+                ok: Some(false),
+            },
+        );
         return Err(msg);
     }
 
@@ -379,21 +476,79 @@ pub fn install_cli(app: &AppHandle, cli_id: &str) -> Result<CliStatus, String> {
         .into_iter()
         .find(|c| c.id == cli_id)
         .ok_or_else(|| "CLI metadata disappeared after install".to_string())?;
-    emit_line(
-        format!(
-            "{} ready ({})",
-            spec.name,
-            updated.version.clone().unwrap_or_else(|| "installed".into())
-        ),
-        true,
-        Some(true),
+    let _ = app.emit(
+        "setup:log",
+        InstallLogEvent {
+            target: cli_id.to_string(),
+            line: format!(
+                "{} ready ({})",
+                spec.name,
+                updated.version.clone().unwrap_or_else(|| "installed".into())
+            ),
+            done: true,
+            ok: Some(true),
+        },
     );
     Ok(updated)
 }
 
-/// Resolves the command line to launch a CLI inside a PTY, preferring global install and falling back to npx for Freepi.
+/// Upgrades/installs the latest Node.js using Homebrew (macOS) or winget (Windows).
+pub fn upgrade_node_latest(app: &AppHandle) -> Result<RuntimeEnvironment, String> {
+    #[cfg(target_os = "macos")]
+    {
+        let brew = find_binary("brew").ok_or_else(|| {
+            "Homebrew not found. Please install latest Node.js from https://nodejs.org.".to_string()
+        })?;
+        let has_node = find_binary("node").is_some();
+        let mut cmd = Command::new(&brew);
+        if has_node {
+            cmd.args(["upgrade", "node"]);
+        } else {
+            cmd.args(["install", "node"]);
+        }
+        let status = spawn_and_drain(app, "node", cmd)?;
+        if !status.success() {
+            return Err(format!("Homebrew node install/upgrade failed ({status})."));
+        }
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let winget = find_binary("winget").ok_or_else(|| {
+            "winget not found. Please install latest Node.js from https://nodejs.org.".to_string()
+        })?;
+        let mut cmd = Command::new(&winget);
+        cmd.args([
+            "install",
+            "--id",
+            "OpenJS.NodeJS",
+            "--exact",
+            "--accept-source-agreements",
+            "--accept-package-agreements",
+        ]);
+        let status = spawn_and_drain(app, "node", cmd)?;
+        if !status.success() {
+            return Err(format!("winget Node.js install failed ({status})."));
+        }
+    }
+    #[cfg(target_os = "linux")]
+    {
+        return Err("On Linux, install the latest Node.js (24+) from https://nodejs.org or via your package manager / nvm.".into());
+    }
+    Ok(detect_environment())
+}
+
+/// Resolves the command line to launch a CLI inside a PTY, enforcing Freepi Node version minimum.
 pub fn resolve_cli_launch(cli_id: &str) -> Result<(String, Vec<String>), String> {
     let spec = spec_by_id(cli_id).ok_or_else(|| format!("Unknown CLI: {cli_id}"))?;
+    if cli_id == "freepi" {
+        let node_ver = find_binary("node").and_then(|p| read_version(&p, &["--version"]));
+        if !meets_version(node_ver.as_deref(), FREEPI_MIN_NODE) {
+            return Err(format!(
+                "Freepi requires Node.js 22.15+ (found {}). Upgrade Node.js in Settings → General.",
+                node_ver.unwrap_or_else(|| "missing".into())
+            ));
+        }
+    }
     if let Some(bin) = spec.binary_names.iter().find_map(|b| find_binary(b)) {
         return Ok((bin.to_string_lossy().to_string(), vec![]));
     }
@@ -402,5 +557,20 @@ pub fn resolve_cli_launch(cli_id: &str) -> Result<(String, Vec<String>), String>
             return Ok((npx.to_string_lossy().to_string(), vec!["-y".into(), pkg]));
         }
     }
-    Err(format!("{} is not installed yet. Run Setup to install {}.", spec.name, spec.npm_package))
+    Err(format!("{} is not installed yet. Install {} first.", spec.name, spec.npm_package))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_node_semver_and_enforces_freepi_minimum() {
+        assert_eq!(parse_node_semver("v22.15.0"), Some((22, 15, 0)));
+        assert_eq!(parse_node_semver("v24.1.2-nightly.0"), Some((24, 1, 2)));
+        assert!(!meets_version(Some("v20.18.0"), FREEPI_MIN_NODE));
+        assert!(!meets_version(Some("v22.14.9"), FREEPI_MIN_NODE));
+        assert!(meets_version(Some("v22.15.0"), FREEPI_MIN_NODE));
+        assert!(meets_version(Some("v24.2.0"), FREEPI_MIN_NODE));
+    }
 }

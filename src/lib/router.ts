@@ -50,6 +50,21 @@ export function effectiveRoutingLabel(mode: RoutingMode, escalated?: boolean): s
   return "Auto · Freebuff first";
 }
 
+export function formatAgentBadge(
+  activeAgents?: string[] | null,
+  escalated?: boolean | null
+): string {
+  if (escalated) {
+    const count = activeAgents && activeAgents.length > 0 ? activeAgents.length : 4;
+    return `${count} ${count === 1 ? "AI" : "AIs"} · A2A`;
+  }
+  if (activeAgents && activeAgents.length > 1) {
+    return `${activeAgents.length} AIs`;
+  }
+  const single = activeAgents?.[0] || "freebuff";
+  return single.charAt(0).toUpperCase() + single.slice(1);
+}
+
 export function validateMcpServerId(id: string): string | null {
   const trimmed = id.trim();
   if (!trimmed) return "Server ID is required.";

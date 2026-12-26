@@ -3,7 +3,7 @@ import {
   CheckCircle2,
   Globe,
   Loader2,
-  Lock,
+  Network,
   Pencil,
   Plus,
   RefreshCw,
@@ -28,46 +28,6 @@ const CLIENT_LABELS = [
   { id: "opencode", name: "OpenCode" },
   { id: "freepi", name: "Freepi" },
   { id: "kilo", name: "Kilo" },
-];
-
-const QUICK_PRESETS: {
-  id: string;
-  label: string;
-  transport: "http" | "stdio";
-  command?: string;
-  args?: string;
-  url?: string;
-  kv?: string;
-}[] = [
-  {
-    id: "blender",
-    label: "Blender MCP",
-    transport: "stdio",
-    command: "uvx",
-    args: "blender-mcp",
-  },
-  {
-    id: "playwright",
-    label: "Playwright",
-    transport: "stdio",
-    command: "npx",
-    args: "-y @playwright/mcp@latest",
-  },
-  {
-    id: "github-mcp-server",
-    label: "GitHub MCP",
-    transport: "stdio",
-    command: "npx",
-    args: "-y @modelcontextprotocol/server-github",
-    kv: "GITHUB_PERSONAL_ACCESS_TOKEN=$GITHUB_TOKEN",
-  },
-  {
-    id: "context7",
-    label: "Context7 Docs",
-    transport: "stdio",
-    command: "npx",
-    args: "-y @upstash/context7-mcp@latest",
-  },
 ];
 
 export default function McpHubView({
@@ -122,18 +82,6 @@ export default function McpHubView({
     setShowModal(true);
   };
 
-  const applyPreset = (p: (typeof QUICK_PRESETS)[number]) => {
-    setError(null);
-    setEditing(false);
-    setServerId(p.id);
-    setTransport(p.transport);
-    setUrl(p.url ?? "");
-    setCommand(p.command ?? "");
-    setArgsRaw(p.args ?? "");
-    setKvRaw(p.kv ?? "");
-    setShowModal(true);
-  };
-
   const handleSave = async () => {
     setError(null);
     const idErr = validateMcpServerId(serverId);
@@ -178,13 +126,13 @@ export default function McpHubView({
 
   return (
     <div className="flex h-full flex-col overflow-hidden">
-      <header className="flex h-14 shrink-0 items-center justify-between border-b border-[var(--stroke-border)] px-5">
+      <header className="flex h-13 shrink-0 items-center justify-between border-b border-[var(--stroke-border)] px-6">
         <div>
-          <h1 className="font-display text-sm font-semibold text-zinc-950 dark:text-white">
-            Unified MCP Hub
-          </h1>
+          <h2 className="font-display text-sm font-semibold text-zinc-950 dark:text-white">
+            MCP Hub
+          </h2>
           <p className="text-[11px] text-[var(--stroke-ink-muted)]">
-            Add once — automatically written to Freebuff, OpenCode, Freepi & Kilo configs with backups.
+            Starts empty at 0 — add your own MCP servers and Stroke syncs them to all 4 CLIs.
           </p>
         </div>
 
@@ -202,8 +150,8 @@ export default function McpHubView({
             onClick={() => void onSyncA2a().then(setLastSummary)}
             className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--stroke-border)] px-3 text-xs font-medium hover:bg-zinc-100 dark:hover:bg-white/[0.06] cursor-pointer"
           >
-            <Lock className="h-3 w-3" />
-            <span>Repair A2A MCP</span>
+            <Network className="h-3 w-3" />
+            <span>Connect A2A MCP</span>
           </button>
           <button
             type="button"
@@ -211,33 +159,13 @@ export default function McpHubView({
             className="stroke-primary-gradient inline-flex h-8 items-center gap-1.5 rounded-lg px-3.5 text-xs font-semibold cursor-pointer"
           >
             <Plus className="h-3.5 w-3.5" />
-            <span>Add MCP Server</span>
+            <span>Add Server</span>
           </button>
         </div>
       </header>
 
       <div className="stroke-scrollbar flex-1 overflow-y-auto p-6">
-        <div className="mx-auto max-w-4xl space-y-5">
-          {/* Quick Presets */}
-          <div className="space-y-2">
-            <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--stroke-ink-muted)]">
-              Quick Presets (One-Click for All 4 CLIs)
-            </div>
-            <div className="flex flex-wrap gap-2">
-              {QUICK_PRESETS.map((p) => (
-                <button
-                  key={p.id}
-                  type="button"
-                  onClick={() => applyPreset(p)}
-                  className="inline-flex items-center gap-1.5 rounded-full border border-[var(--stroke-border)] bg-white/80 px-3 py-1.5 text-xs font-medium hover:bg-zinc-100 dark:bg-white/[0.03] dark:hover:bg-white/[0.07] cursor-pointer"
-                >
-                  <Plus className="h-3 w-3 text-indigo-400" />
-                  <span>{p.label}</span>
-                </button>
-              ))}
-            </div>
-          </div>
-
+        <div className="mx-auto max-w-4xl space-y-4">
           {lastSummary && (
             <div className="rounded-xl border border-[var(--stroke-border)] bg-zinc-50/80 p-3.5 dark:bg-white/[0.025]">
               <div className="text-xs font-semibold text-zinc-900 dark:text-zinc-100">
@@ -252,9 +180,13 @@ export default function McpHubView({
                         ? "border-emerald-500/25 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
                         : "border-red-500/25 bg-red-500/10 text-red-700 dark:text-red-300"
                     }`}
-                    title={r.configPath}
+                    title={`${r.configPath} — ${r.message}`}
                   >
-                    {r.ok ? <CheckCircle2 className="h-3.5 w-3.5 shrink-0" /> : <XCircle className="h-3.5 w-3.5 shrink-0" />}
+                    {r.ok ? (
+                      <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                    ) : (
+                      <XCircle className="h-3.5 w-3.5 shrink-0" />
+                    )}
                     <span className="truncate font-medium">{r.clientName}</span>
                   </div>
                 ))}
@@ -263,12 +195,25 @@ export default function McpHubView({
           )}
 
           {servers.length === 0 ? (
-            <div className="stroke-surface-card rounded-2xl p-10 text-center space-y-2">
-              <div className="text-sm font-semibold">No MCP servers configured yet</div>
-              <p className="text-xs text-[var(--stroke-ink-muted)]">
-                Pick a preset above or click <strong>Add MCP Server</strong> and Stroke writes it into all 4 CLIs
-                immediately.
+            <div className="stroke-surface-card rounded-2xl p-12 text-center space-y-3">
+              <div className="text-sm font-semibold text-zinc-950 dark:text-white">
+                0 MCP servers connected
+              </div>
+              <p className="mx-auto max-w-md text-xs leading-relaxed text-[var(--stroke-ink-muted)]">
+                Stroke never imports or pre-fills your existing MCP directories. Click{" "}
+                <strong>Add Server</strong> to connect your own HTTP or stdio server across Freebuff, OpenCode V2,
+                Freepi, and Kilo — or click <strong>Connect A2A MCP</strong> to wire the local collaboration hub.
               </p>
+              <div className="pt-1">
+                <button
+                  type="button"
+                  onClick={openAdd}
+                  className="stroke-primary-gradient inline-flex h-8 items-center gap-1.5 rounded-lg px-4 text-xs font-semibold cursor-pointer"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>Add Your First MCP Server</span>
+                </button>
+              </div>
             </div>
           ) : (
             <div className="space-y-2.5">
@@ -282,16 +227,16 @@ export default function McpHubView({
                   <div className="min-w-0 space-y-1">
                     <div className="flex items-center gap-2">
                       {srv.transport === "http" ? (
-                        <Globe className="h-3.5 w-3.5 text-cyan-500 shrink-0" />
+                        <Globe className="h-3.5 w-3.5 shrink-0 text-cyan-500" />
                       ) : (
-                        <Terminal className="h-3.5 w-3.5 text-indigo-400 shrink-0" />
+                        <Terminal className="h-3.5 w-3.5 shrink-0 text-indigo-400" />
                       )}
                       <span className="font-mono text-sm font-semibold text-zinc-950 dark:text-white">
                         {srv.id}
                       </span>
                       {srv.isManagedA2a && (
                         <span className="rounded-full bg-indigo-500/12 px-2 py-0.5 text-[10px] font-medium text-indigo-600 dark:text-indigo-300">
-                          Managed Team Hub
+                          A2A Hub
                         </span>
                       )}
                       {!srv.enabled && (
@@ -326,17 +271,15 @@ export default function McpHubView({
                   </div>
 
                   <div className="flex shrink-0 items-center gap-2">
-                    {!srv.isManagedA2a && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          void onUpsert({ ...srv, enabled: !srv.enabled }).then(setLastSummary)
-                        }
-                        className="rounded-lg border border-[var(--stroke-border)] px-2.5 py-1.5 text-[11px] font-medium hover:bg-zinc-100 dark:hover:bg-white/[0.06] cursor-pointer"
-                      >
-                        {srv.enabled ? "Disable" : "Enable"}
-                      </button>
-                    )}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void onUpsert({ ...srv, enabled: !srv.enabled }).then(setLastSummary)
+                      }
+                      className="rounded-lg border border-[var(--stroke-border)] px-2.5 py-1.5 text-[11px] font-medium hover:bg-zinc-100 dark:hover:bg-white/[0.06] cursor-pointer"
+                    >
+                      {srv.enabled ? "Disable" : "Enable"}
+                    </button>
                     <button
                       type="button"
                       onClick={() => void onUpsert(srv).then(setLastSummary)}
@@ -345,25 +288,23 @@ export default function McpHubView({
                       Sync All 4
                     </button>
                     {!srv.isManagedA2a && (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() => openEdit(srv)}
-                          aria-label={`Edit ${srv.id}`}
-                          className="rounded-lg p-1.5 text-[var(--stroke-ink-muted)] hover:bg-zinc-100 hover:text-zinc-900 dark:hover:bg-white/[0.08] dark:hover:text-white cursor-pointer"
-                        >
-                          <Pencil className="h-3.5 w-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => void onRemove(srv.id).then(setLastSummary)}
-                          aria-label={`Remove ${srv.id}`}
-                          className="rounded-lg p-1.5 text-[var(--stroke-ink-muted)] hover:bg-red-500/15 hover:text-red-500 cursor-pointer"
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </button>
-                      </>
+                      <button
+                        type="button"
+                        onClick={() => openEdit(srv)}
+                        aria-label={`Edit ${srv.id}`}
+                        className="rounded-lg p-1.5 text-[var(--stroke-ink-muted)] hover:bg-zinc-100 hover:text-zinc-900 dark:hover:bg-white/[0.08] dark:hover:text-white cursor-pointer"
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                      </button>
                     )}
+                    <button
+                      type="button"
+                      onClick={() => void onRemove(srv.id).then(setLastSummary)}
+                      aria-label={`Remove ${srv.id}`}
+                      className="rounded-lg p-1.5 text-[var(--stroke-ink-muted)] hover:bg-red-500/15 hover:text-red-500 cursor-pointer"
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </button>
                   </div>
                 </div>
               ))}
@@ -383,12 +324,12 @@ export default function McpHubView({
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-lg rounded-2xl stroke-surface-card p-5 space-y-3.5"
+            className="w-full max-w-lg space-y-3.5 rounded-2xl stroke-surface-card p-5"
           >
             <div className="flex items-center justify-between">
-              <h2 className="font-display text-base font-semibold">
-                {editing ? `Edit ${serverId}` : "Add MCP Server to All 4 CLIs"}
-              </h2>
+              <h3 className="font-display text-base font-semibold">
+                {editing ? `Edit ${serverId}` : "Add MCP Server"}
+              </h3>
               <button
                 type="button"
                 onClick={() => setShowModal(false)}
@@ -399,7 +340,10 @@ export default function McpHubView({
             </div>
 
             {error && (
-              <div role="alert" className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-700 dark:text-red-300">
+              <div
+                role="alert"
+                className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-700 dark:text-red-300"
+              >
                 {error}
               </div>
             )}
@@ -408,7 +352,7 @@ export default function McpHubView({
               value={serverId}
               disabled={editing}
               onChange={(e) => setServerId(e.target.value)}
-              placeholder="Server ID (e.g., blender, roblox-studio, github)"
+              placeholder="Server ID (e.g., my-mcp-server)"
               className="w-full rounded-lg border border-[var(--stroke-border)] bg-transparent px-3 py-2 font-mono text-xs disabled:opacity-60"
             />
 
@@ -455,7 +399,7 @@ export default function McpHubView({
                 <input
                   value={argsRaw}
                   onChange={(e) => setArgsRaw(e.target.value)}
-                  placeholder="Args separated by spaces (e.g., -y @modelcontextprotocol/server-github)"
+                  placeholder="Args separated by spaces"
                   className="w-full rounded-lg border border-[var(--stroke-border)] bg-transparent px-3 py-2 font-mono text-xs"
                 />
               </div>
@@ -473,10 +417,10 @@ export default function McpHubView({
               className="w-full rounded-lg border border-[var(--stroke-border)] bg-transparent px-3 py-2 font-mono text-xs"
             />
 
-            <p className="text-[11px] text-[var(--stroke-ink-muted)]">
-              Writes to <code>~/.agents/mcp.json</code> (Freebuff), <code>~/.config/opencode/opencode.json</code>,{" "}
-              <code>~/.free-pi/agent/mcp.json</code> (Freepi), and <code>~/.config/kilo/kilo.jsonc</code>. Backups are
-              saved as <code>*.stroke.bak</code>.
+            <p className="text-[11px] leading-relaxed text-[var(--stroke-ink-muted)]">
+              Uses each CLI&apos;s native schema: <code>mcpServers</code> for Freebuff/Freepi,{" "}
+              <code>mcp.servers</code> + <code>disabled</code> for OpenCode V2, and <code>mcp</code> +{" "}
+              <code>enabled</code> for Kilo. Backups save as <code>*.stroke.bak</code>.
             </p>
 
             <div className="flex justify-end gap-2 pt-1">

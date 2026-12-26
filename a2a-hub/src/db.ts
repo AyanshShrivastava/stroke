@@ -312,7 +312,7 @@ export class HubStore {
           .run(
             "Peer-to-Peer A2A Workspace",
             "Collaborate as five equal peers (Antigravity, Freebuff, VS Code Copilot, OpenCode, DeepAI Code): split goals into tasks, lock resources before editing, critique and peer-review work, and hand off cleanly when hitting limits.",
-            "Hub runs on its own port so it stays isolated from localhost:8501 (Roblox Animation Previewer).",
+            "Hub runs on its own configurable local port (default 4310).",
             "",
             now
           );

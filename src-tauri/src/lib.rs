@@ -6,6 +6,8 @@ mod orchestrator;
 mod pty_manager;
 mod skills_manager;
 mod state;
+mod updater;
+mod workspace_store;
 
 use a2a_manager::A2AManager;
 use orchestrator::Orchestrator;
@@ -54,13 +56,12 @@ pub fn run() {
 
             app.manage(state);
 
-            // Minimal native system tray for fast window recovery
             let show_item = MenuItem::with_id(app, "show", "Open Stroke", true, None::<&str>)?;
             let quit_item = MenuItem::with_id(app, "quit", "Quit Stroke", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&show_item, &quit_item])?;
             let mut tray = TrayIconBuilder::new()
                 .menu(&menu)
-                .tooltip("Stroke — Multi-Agent Game-Dev Studio")
+                .tooltip("Stroke")
                 .on_menu_event(|app_handle, event| match event.id.as_ref() {
                     "show" => {
                         if let Some(win) = app_handle.get_webview_window("main") {
@@ -84,8 +85,10 @@ pub fn run() {
             commands::get_settings,
             commands::save_settings,
             commands::check_environment,
+            commands::upgrade_node,
             commands::install_cli_tool,
             commands::bootstrap_stroke,
+            commands::apply_a2a_port,
             commands::pty_list,
             commands::pty_spawn_agent,
             commands::pty_spawn_shell,
@@ -111,6 +114,12 @@ pub fn run() {
             commands::skills_sync_all,
             commands::skills_create_custom,
             commands::chat_submit,
+            commands::chat_cancel,
+            commands::workspace_load,
+            commands::workspace_save,
+            commands::attach_image_png,
+            commands::update_check,
+            commands::update_download_and_open,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Stroke desktop app")

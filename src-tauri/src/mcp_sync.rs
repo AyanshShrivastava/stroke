@@ -2,7 +2,7 @@ use crate::cli_manager::home_dir;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -44,11 +44,14 @@ struct TargetConfig {
     format: TargetFormat,
 }
 
+#[derive(Debug, Clone, Copy)]
 enum TargetFormat {
-    /// { "mcpServers": { "<id>": { "type": "http", "url": ... } | { "command": ..., "args": ..., "env": ... } } }
+    /// Freebuff / Freepi: { "mcpServers": { "<id>": { "type": "http"|"stdio", ... } } }
     McpServers { is_freepi: bool },
-    /// { "mcp": { "<id>": { "type": "remote", "url": ..., "enabled": ... } | { "type": "local", "command": [...], "environment": ..., "enabled": ... } } }
-    OpenCodeStyle,
+    /// OpenCode V2: { "mcp": { "servers": { "<id>": { "type": "remote"|"local", "disabled": bool, ... } } } }
+    OpenCodeV2,
+    /// Kilo CLI: { "mcp": { "<id>": { "type": "remote"|"local", "enabled": bool, ... } } }
+    KiloDirect,
 }
 
 fn targets() -> Vec<TargetConfig> {
@@ -64,7 +67,7 @@ fn targets() -> Vec<TargetConfig> {
             client_id: "opencode",
             client_name: "OpenCode",
             path: home.join(".config").join("opencode").join("opencode.json"),
-            format: TargetFormat::OpenCodeStyle,
+            format: TargetFormat::OpenCodeV2,
         },
         TargetConfig {
             client_id: "freepi",
@@ -76,9 +79,36 @@ fn targets() -> Vec<TargetConfig> {
             client_id: "kilo",
             client_name: "Kilo",
             path: home.join(".config").join("kilo").join("kilo.jsonc"),
-            format: TargetFormat::OpenCodeStyle,
+            format: TargetFormat::KiloDirect,
         },
     ]
+}
+
+fn registry_path(app_data_dir: &Path) -> PathBuf {
+    app_data_dir.join("mcp-servers.json")
+}
+
+fn load_registry(app_data_dir: &Path) -> Vec<UnifiedMcpServer> {
+    let path = registry_path(app_data_dir);
+    if let Ok(raw) = std::fs::read_to_string(path) {
+        if let Ok(list) = serde_json::from_str::<Vec<UnifiedMcpServer>>(&raw) {
+            return list;
+        }
+    }
+    // Always start from 0 MCP servers — never import pre-existing servers from user configs.
+    vec![]
+}
+
+fn save_registry(app_data_dir: &Path, list: &[UnifiedMcpServer]) -> Result<(), String> {
+    std::fs::create_dir_all(app_data_dir)
+        .map_err(|e| format!("Failed creating app data dir: {e}"))?;
+    let json = serde_json::to_string_pretty(list)
+        .map_err(|e| format!("Failed serializing MCP registry: {e}"))?;
+    let tmp = registry_path(app_data_dir).with_extension("json.tmp");
+    std::fs::write(&tmp, json).map_err(|e| format!("Failed writing temp MCP registry: {e}"))?;
+    std::fs::rename(&tmp, registry_path(app_data_dir))
+        .map_err(|e| format!("Failed committing MCP registry: {e}"))?;
+    Ok(())
 }
 
 fn validate_server_id(id: &str) -> Result<String, String> {
@@ -90,7 +120,6 @@ fn validate_server_id(id: &str) -> Result<String, String> {
     Ok(trimmed.to_string())
 }
 
-/// Strips // line comments and /* block comments */ outside JSON strings so .jsonc files parse cleanly.
 fn strip_jsonc_comments(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
     let mut chars = input.chars().peekable();
@@ -133,7 +162,6 @@ fn strip_jsonc_comments(input: &str) -> String {
             out.push(c);
         }
     }
-    // Strip trailing commas before } or ]
     let trailing_re = Regex::new(r",(\s*[}\]])").unwrap();
     trailing_re.replace_all(&out, "$1").to_string()
 }
@@ -180,7 +208,7 @@ fn write_atomic_with_backup(path: &Path, value: &Value) -> Result<(), String> {
     Ok(())
 }
 
-fn encode_entry(server: &UnifiedMcpServer, client_id: &str, format: &TargetFormat) -> Result<Value, String> {
+fn encode_entry(server: &UnifiedMcpServer, client_id: &str, format: TargetFormat) -> Result<Value, String> {
     let url = if server.is_managed_a2a {
         let base = server
             .url
@@ -196,8 +224,8 @@ fn encode_entry(server: &UnifiedMcpServer, client_id: &str, format: &TargetForma
         TargetFormat::McpServers { is_freepi } => {
             if server.transport == "http" {
                 let u = url.ok_or_else(|| "HTTP MCP server requires a URL.".to_string())?;
-                if *is_freepi && u.to_lowercase().contains("/sse") {
-                    return Err("Freepi requires Streamable HTTP endpoints and rejects legacy SSE URLs.".into());
+                if is_freepi && u.to_lowercase().contains("/sse") {
+                    return Err("Freepi requires Streamable HTTP endpoints and rejects legacy /sse URLs.".into());
                 }
                 let mut obj = Map::new();
                 obj.insert("type".into(), json!("http"));
@@ -228,7 +256,42 @@ fn encode_entry(server: &UnifiedMcpServer, client_id: &str, format: &TargetForma
                 Ok(Value::Object(obj))
             }
         }
-        TargetFormat::OpenCodeStyle => {
+        TargetFormat::OpenCodeV2 => {
+            // Current OpenCode V2 places servers under `mcp.servers` and uses `disabled: true` rather than `enabled`.
+            if server.transport == "http" {
+                let u = url.ok_or_else(|| "HTTP MCP server requires a URL.".to_string())?;
+                let mut obj = Map::new();
+                obj.insert("type".into(), json!("remote"));
+                obj.insert("url".into(), json!(u));
+                if !server.enabled {
+                    obj.insert("disabled".into(), json!(true));
+                }
+                if !server.headers.is_empty() {
+                    obj.insert("headers".into(), json!(server.headers));
+                }
+                Ok(Value::Object(obj))
+            } else {
+                let cmd = server
+                    .command
+                    .clone()
+                    .filter(|s| !s.trim().is_empty())
+                    .ok_or_else(|| "Stdio MCP server requires a command.".to_string())?;
+                let mut cmd_arr = vec![cmd];
+                cmd_arr.extend(server.args.clone());
+                let mut obj = Map::new();
+                obj.insert("type".into(), json!("local"));
+                obj.insert("command".into(), json!(cmd_arr));
+                if !server.enabled {
+                    obj.insert("disabled".into(), json!(true));
+                }
+                if !server.env.is_empty() {
+                    obj.insert("environment".into(), json!(server.env));
+                }
+                Ok(Value::Object(obj))
+            }
+        }
+        TargetFormat::KiloDirect => {
+            // Kilo CLI keeps direct `mcp.<id>` map and `enabled: true/false`.
             if server.transport == "http" {
                 let u = url.ok_or_else(|| "HTTP MCP server requires a URL.".to_string())?;
                 let mut obj = Map::new();
@@ -260,158 +323,69 @@ fn encode_entry(server: &UnifiedMcpServer, client_id: &str, format: &TargetForma
     }
 }
 
-fn decode_entry(id: &str, client_id: &str, val: &Value) -> Option<UnifiedMcpServer> {
-    let obj = val.as_object()?;
-    let is_a2a = id == "a2a-hub";
-    let t = obj.get("type").and_then(|v| v.as_str()).unwrap_or("");
-    let enabled = obj
-        .get("enabled")
-        .and_then(|v| v.as_bool())
-        .or_else(|| obj.get("disabled").and_then(|v| v.as_bool()).map(|d| !d))
-        .unwrap_or(true);
-
-    let mut headers = BTreeMap::new();
-    if let Some(hmap) = obj.get("headers").and_then(|v| v.as_object()) {
-        for (k, v) in hmap {
-            if let Some(s) = v.as_str() {
-                headers.insert(k.clone(), s.to_string());
+fn ensure_server_container_mut(root: &mut Map<String, Value>, format: TargetFormat) -> &mut Map<String, Value> {
+    match format {
+        TargetFormat::McpServers { .. } => {
+            if !root.get("mcpServers").map(|v| v.is_object()).unwrap_or(false) {
+                root.insert("mcpServers".into(), Value::Object(Map::new()));
             }
+            root.get_mut("mcpServers").unwrap().as_object_mut().unwrap()
+        }
+        TargetFormat::OpenCodeV2 => {
+            if !root.get("mcp").map(|v| v.is_object()).unwrap_or(false) {
+                root.insert("mcp".into(), Value::Object(Map::new()));
+            }
+            let mcp = root.get_mut("mcp").unwrap().as_object_mut().unwrap();
+            if !mcp.get("servers").map(|v| v.is_object()).unwrap_or(false) {
+                mcp.insert("servers".into(), Value::Object(Map::new()));
+            }
+            mcp.get_mut("servers").unwrap().as_object_mut().unwrap()
+        }
+        TargetFormat::KiloDirect => {
+            if !root.get("mcp").map(|v| v.is_object()).unwrap_or(false) {
+                root.insert("mcp".into(), Value::Object(Map::new()));
+            }
+            root.get_mut("mcp").unwrap().as_object_mut().unwrap()
         }
     }
-
-    let mut env = BTreeMap::new();
-    if let Some(emap) = obj
-        .get("env")
-        .or_else(|| obj.get("environment"))
-        .and_then(|v| v.as_object())
-    {
-        for (k, v) in emap {
-            if let Some(s) = v.as_str() {
-                env.insert(k.clone(), s.to_string());
-            }
-        }
-    }
-
-    if t == "http" || t == "remote" || obj.get("url").is_some() {
-        let mut url = obj.get("url").and_then(|v| v.as_str()).map(|s| s.to_string());
-        if is_a2a {
-            if let Some(u) = &url {
-                if let Some(idx) = u.find("/mcp/") {
-                    url = Some(u[..idx].to_string());
-                }
-            }
-        }
-        return Some(UnifiedMcpServer {
-            id: id.to_string(),
-            transport: "http".into(),
-            url,
-            command: None,
-            args: vec![],
-            env,
-            headers,
-            enabled,
-            synced_clients: vec![client_id.to_string()],
-            is_managed_a2a: is_a2a,
-        });
-    }
-
-    if let Some(cmd_val) = obj.get("command") {
-        let (command, args) = if let Some(s) = cmd_val.as_str() {
-            let a = obj
-                .get("args")
-                .and_then(|v| v.as_array())
-                .map(|arr| {
-                    arr.iter()
-                        .filter_map(|x| x.as_str().map(|s| s.to_string()))
-                        .collect()
-                })
-                .unwrap_or_default();
-            (s.to_string(), a)
-        } else if let Some(arr) = cmd_val.as_array() {
-            let mut it = arr.iter().filter_map(|x| x.as_str().map(|s| s.to_string()));
-            let first = it.next()?;
-            (first, it.collect())
-        } else {
-            return None;
-        };
-
-        return Some(UnifiedMcpServer {
-            id: id.to_string(),
-            transport: "stdio".into(),
-            url: None,
-            command: Some(command),
-            args,
-            env,
-            headers,
-            enabled,
-            synced_clients: vec![client_id.to_string()],
-            is_managed_a2a: is_a2a,
-        });
-    }
-
-    None
 }
 
-pub fn list_unified_mcp_servers() -> Vec<UnifiedMcpServer> {
-    let mut merged: HashMap<String, UnifiedMcpServer> = HashMap::new();
-    for target in targets() {
-        let Ok(doc) = read_json_object(&target.path) else {
-            continue;
-        };
-        let key = match target.format {
-            TargetFormat::McpServers { .. } => "mcpServers",
-            TargetFormat::OpenCodeStyle => "mcp",
-        };
-        let Some(entries) = doc.get(key).and_then(|v| v.as_object()) else {
-            continue;
-        };
-        for (id, val) in entries {
-            if let Some(mut srv) = decode_entry(id, target.client_id, val) {
-                if let Some(existing) = merged.get_mut(id) {
-                    if !existing.synced_clients.contains(&target.client_id.to_string()) {
-                        existing.synced_clients.push(target.client_id.to_string());
-                    }
-                    if existing.url.is_none() {
-                        existing.url = srv.url.take();
-                    }
-                } else {
-                    merged.insert(id.clone(), srv);
-                }
-            }
-        }
+fn get_server_container_mut(doc: &mut Value, format: TargetFormat) -> Option<&mut Map<String, Value>> {
+    let root = doc.as_object_mut()?;
+    match format {
+        TargetFormat::McpServers { .. } => root.get_mut("mcpServers")?.as_object_mut(),
+        TargetFormat::OpenCodeV2 => root.get_mut("mcp")?.as_object_mut()?.get_mut("servers")?.as_object_mut(),
+        TargetFormat::KiloDirect => root.get_mut("mcp")?.as_object_mut(),
     }
-    let mut out: Vec<UnifiedMcpServer> = merged.into_values().collect();
-    out.sort_by(|a, b| b.is_managed_a2a.cmp(&a.is_managed_a2a).then_with(|| a.id.cmp(&b.id)));
-    out
 }
 
-pub fn upsert_mcp_all_clients(server: UnifiedMcpServer) -> Result<McpSyncSummary, String> {
+/// Returns ONLY MCP servers added by the user through Stroke — never scrapes pre-existing CLI configs.
+pub fn list_unified_mcp_servers(app_data_dir: &Path) -> Vec<UnifiedMcpServer> {
+    let mut list = load_registry(app_data_dir);
+    list.sort_by(|a, b| b.is_managed_a2a.cmp(&a.is_managed_a2a).then_with(|| a.id.cmp(&b.id)));
+    list
+}
+
+pub fn upsert_mcp_all_clients(app_data_dir: &Path, server: UnifiedMcpServer) -> Result<McpSyncSummary, String> {
     let server_id = validate_server_id(&server.id)?;
-    let normalized = UnifiedMcpServer {
+    let mut normalized = UnifiedMcpServer {
         id: server_id.clone(),
+        synced_clients: vec![],
         ..server
     };
 
     let mut results = Vec::new();
     for target in targets() {
         let res = (|| -> Result<(), String> {
-            let entry = encode_entry(&normalized, target.client_id, &target.format)?;
+            let entry = encode_entry(&normalized, target.client_id, target.format)?;
             let mut doc = read_json_object(&target.path)?;
-            let root = doc.as_object_mut().unwrap();
-            let key = match target.format {
-                TargetFormat::McpServers { .. } => "mcpServers",
-                TargetFormat::OpenCodeStyle => "mcp",
-            };
-            if !root.contains_key(key) || !root.get(key).unwrap().is_object() {
-                root.insert(key.to_string(), Value::Object(Map::new()));
-            }
-            root.get_mut(key)
-                .unwrap()
-                .as_object_mut()
-                .unwrap()
-                .insert(server_id.clone(), entry);
+            let container = ensure_server_container_mut(doc.as_object_mut().unwrap(), target.format);
+            container.insert(server_id.clone(), entry);
             write_atomic_with_backup(&target.path, &doc)
         })();
+        if res.is_ok() {
+            normalized.synced_clients.push(target.client_id.to_string());
+        }
         results.push(ClientSyncResult {
             client_id: target.client_id.to_string(),
             client_name: target.client_name.to_string(),
@@ -420,10 +394,19 @@ pub fn upsert_mcp_all_clients(server: UnifiedMcpServer) -> Result<McpSyncSummary
             message: res.err().unwrap_or_else(|| "Synced".into()),
         });
     }
+
+    let mut list = load_registry(app_data_dir);
+    if let Some(existing) = list.iter_mut().find(|s| s.id == server_id) {
+        *existing = normalized;
+    } else {
+        list.push(normalized);
+    }
+    save_registry(app_data_dir, &list)?;
+
     Ok(McpSyncSummary { server_id, results })
 }
 
-pub fn remove_mcp_all_clients(server_id: &str) -> Result<McpSyncSummary, String> {
+pub fn remove_mcp_all_clients(app_data_dir: &Path, server_id: &str) -> Result<McpSyncSummary, String> {
     let id = validate_server_id(server_id)?;
     let mut results = Vec::new();
     for target in targets() {
@@ -432,13 +415,10 @@ pub fn remove_mcp_all_clients(server_id: &str) -> Result<McpSyncSummary, String>
                 return Ok(());
             }
             let mut doc = read_json_object(&target.path)?;
-            let key = match target.format {
-                TargetFormat::McpServers { .. } => "mcpServers",
-                TargetFormat::OpenCodeStyle => "mcp",
-            };
-            if let Some(map) = doc.get_mut(key).and_then(|v| v.as_object_mut()) {
-                map.remove(&id);
-                write_atomic_with_backup(&target.path, &doc)?;
+            if let Some(container) = get_server_container_mut(&mut doc, target.format) {
+                if container.remove(&id).is_some() {
+                    write_atomic_with_backup(&target.path, &doc)?;
+                }
             }
             Ok(())
         })();
@@ -450,25 +430,41 @@ pub fn remove_mcp_all_clients(server_id: &str) -> Result<McpSyncSummary, String>
             message: res.err().unwrap_or_else(|| "Removed".into()),
         });
     }
+
+    let mut list = load_registry(app_data_dir);
+    list.retain(|s| s.id != id);
+    save_registry(app_data_dir, &list)?;
+
     Ok(McpSyncSummary {
         server_id: id,
         results,
     })
 }
 
-pub fn ensure_a2a_mcp_registered(base_url: &str) -> Result<McpSyncSummary, String> {
-    upsert_mcp_all_clients(UnifiedMcpServer {
-        id: "a2a-hub".into(),
-        transport: "http".into(),
-        url: Some(base_url.trim_end_matches('/').to_string()),
-        command: None,
-        args: vec![],
-        env: BTreeMap::new(),
-        headers: BTreeMap::new(),
-        enabled: true,
-        synced_clients: vec![],
-        is_managed_a2a: true,
-    })
+pub fn ensure_a2a_mcp_registered(app_data_dir: &Path, base_url: &str) -> Result<McpSyncSummary, String> {
+    upsert_mcp_all_clients(
+        app_data_dir,
+        UnifiedMcpServer {
+            id: "a2a-hub".into(),
+            transport: "http".into(),
+            url: Some(base_url.trim_end_matches('/').to_string()),
+            command: None,
+            args: vec![],
+            env: BTreeMap::new(),
+            headers: BTreeMap::new(),
+            enabled: true,
+            synced_clients: vec![],
+            is_managed_a2a: true,
+        },
+    )
+}
+
+pub fn update_managed_a2a_url_if_present(app_data_dir: &Path, base_url: &str) -> Result<(), String> {
+    let list = load_registry(app_data_dir);
+    if list.iter().any(|s| s.is_managed_a2a && s.id == "a2a-hub") {
+        let _ = ensure_a2a_mcp_registered(app_data_dir, base_url)?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -491,15 +487,15 @@ mod tests {
     #[test]
     fn validates_server_ids_strictly() {
         assert!(validate_server_id("a2a-hub").is_ok());
-        assert!(validate_server_id("Roblox_Studio.1").is_ok());
+        assert!(validate_server_id("my-mcp.1").is_ok());
         assert!(validate_server_id("../bad").is_err());
         assert!(validate_server_id("has space").is_err());
         assert!(validate_server_id("").is_err());
     }
 
     #[test]
-    fn encodes_all_four_client_formats_and_blocks_freepi_sse() {
-        let a2a = UnifiedMcpServer {
+    fn separates_opencode_v2_and_kilo_formats() {
+        let srv = UnifiedMcpServer {
             id: "a2a-hub".into(),
             transport: "http".into(),
             url: Some("http://127.0.0.1:4310".into()),
@@ -507,39 +503,43 @@ mod tests {
             args: vec![],
             env: BTreeMap::new(),
             headers: BTreeMap::new(),
-            enabled: true,
+            enabled: false,
             synced_clients: vec![],
             is_managed_a2a: true,
         };
-        let fb = encode_entry(&a2a, "freebuff", &TargetFormat::McpServers { is_freepi: false }).unwrap();
-        assert_eq!(fb["type"], "http");
-        assert_eq!(fb["url"], "http://127.0.0.1:4310/mcp/freebuff");
 
-        let oc = encode_entry(&a2a, "opencode", &TargetFormat::OpenCodeStyle).unwrap();
+        // OpenCode V2: mcp.servers.<id> with `disabled: true` (no `enabled`)
+        let oc = encode_entry(&srv, "opencode", TargetFormat::OpenCodeV2).unwrap();
         assert_eq!(oc["type"], "remote");
         assert_eq!(oc["url"], "http://127.0.0.1:4310/mcp/opencode");
-        assert_eq!(oc["enabled"], true);
+        assert_eq!(oc["disabled"], true);
+        assert!(oc.get("enabled").is_none());
 
+        let mut oc_root = Map::new();
+        let oc_container = ensure_server_container_mut(&mut oc_root, TargetFormat::OpenCodeV2);
+        oc_container.insert("a2a-hub".into(), oc);
+        assert!(oc_root["mcp"]["servers"]["a2a-hub"].is_object());
+
+        // Kilo: direct mcp.<id> with `enabled: false` (no `disabled`)
+        let kilo = encode_entry(&srv, "kilo", TargetFormat::KiloDirect).unwrap();
+        assert_eq!(kilo["type"], "remote");
+        assert_eq!(kilo["url"], "http://127.0.0.1:4310/mcp/kilo");
+        assert_eq!(kilo["enabled"], false);
+        assert!(kilo.get("disabled").is_none());
+
+        let mut kilo_root = Map::new();
+        let kilo_container = ensure_server_container_mut(&mut kilo_root, TargetFormat::KiloDirect);
+        kilo_container.insert("a2a-hub".into(), kilo);
+        assert!(kilo_root["mcp"]["a2a-hub"].is_object());
+
+        // Freepi rejects legacy /sse URLs
         let sse = UnifiedMcpServer {
             id: "legacy".into(),
-            transport: "http".into(),
             url: Some("https://example.com/sse".into()),
             is_managed_a2a: false,
-            ..a2a.clone()
+            enabled: true,
+            ..srv
         };
-        assert!(encode_entry(&sse, "freepi", &TargetFormat::McpServers { is_freepi: true }).is_err());
-
-        let stdio = UnifiedMcpServer {
-            id: "blender".into(),
-            transport: "stdio".into(),
-            url: None,
-            command: Some("uvx".into()),
-            args: vec!["blender-mcp".into()],
-            is_managed_a2a: false,
-            ..a2a
-        };
-        let kilo = encode_entry(&stdio, "kilo", &TargetFormat::OpenCodeStyle).unwrap();
-        assert_eq!(kilo["type"], "local");
-        assert_eq!(kilo["command"], json!(["uvx", "blender-mcp"]));
+        assert!(encode_entry(&sse, "freepi", TargetFormat::McpServers { is_freepi: true }).is_err());
     }
 }

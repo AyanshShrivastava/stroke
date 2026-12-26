@@ -1,8 +1,10 @@
 use crate::a2a_manager::A2AStatus;
-use crate::cli_manager::{detect_environment, install_cli, CliStatus, RuntimeEnvironment};
+use crate::cli_manager::{
+    detect_environment, install_cli, upgrade_node_latest, CliStatus, RuntimeEnvironment,
+};
 use crate::mcp_sync::{
     ensure_a2a_mcp_registered, list_unified_mcp_servers, remove_mcp_all_clients,
-    upsert_mcp_all_clients, McpSyncSummary, UnifiedMcpServer,
+    update_managed_a2a_url_if_present, upsert_mcp_all_clients, McpSyncSummary, UnifiedMcpServer,
 };
 use crate::orchestrator::ChatRouteResult;
 use crate::pty_manager::PtySessionInfo;
@@ -11,6 +13,10 @@ use crate::skills_manager::{
     SkillSyncReport,
 };
 use crate::state::{AppState, StrokeSettings};
+use crate::updater::{check_for_updates, download_and_launch_update, UpdateInfo};
+use crate::workspace_store::{
+    load_workspace, save_attachment_png, save_workspace, SavedAttachment, WorkspaceData,
+};
 use serde_json::Value;
 use std::sync::Arc;
 use tauri::{AppHandle, Manager, State, WebviewUrl, WebviewWindowBuilder};
@@ -35,53 +41,123 @@ pub async fn check_environment() -> Result<RuntimeEnvironment, String> {
 }
 
 #[tauri::command]
-pub async fn install_cli_tool(app: AppHandle, cli_id: String) -> Result<CliStatus, String> {
-    tauri::async_runtime::spawn_blocking(move || install_cli(&app, &cli_id))
+pub async fn upgrade_node(app: AppHandle) -> Result<RuntimeEnvironment, String> {
+    tauri::async_runtime::spawn_blocking(move || upgrade_node_latest(&app))
         .await
-        .map_err(|e| format!("Install task failed: {e}"))?
+        .map_err(|e| format!("Node upgrade task failed: {e}"))?
+}
+
+/// Installs a CLI package AND automatically syncs bundled skills (never MCP servers!).
+#[tauri::command]
+pub async fn install_cli_tool(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    cli_id: String,
+) -> Result<CliStatus, String> {
+    let res_dir = state.resource_dir.clone();
+    let auto_sync_skills = state.settings.lock().auto_sync_skills;
+    let status = tauri::async_runtime::spawn_blocking(move || {
+        let installed = install_cli(&app, &cli_id)?;
+        if auto_sync_skills {
+            let _ = sync_skills_to_all_clis(&res_dir);
+        }
+        Ok::<CliStatus, String>(installed)
+    })
+    .await
+    .map_err(|e| format!("Install task failed: {e}"))??;
+    Ok(status)
 }
 
 #[tauri::command]
 pub async fn bootstrap_stroke(app: AppHandle, state: State<'_, AppState>) -> Result<Value, String> {
+    // Require Freebuff before setup can complete (other 3 agents remain optional).
+    let env = tauri::async_runtime::spawn_blocking(detect_environment)
+        .await
+        .map_err(|e| e.to_string())?;
+    let has_freebuff = env.clis.iter().any(|c| c.id == "freebuff" && c.installed);
+    if !has_freebuff {
+        return Err("Please install Freebuff before completing setup (it is Stroke's primary agent).".into());
+    }
+
     let settings = state.settings.lock().clone();
     let app_data = state.app_data_dir.clone();
     let res_dir = state.resource_dir.clone();
 
-    let skills_report = tauri::async_runtime::spawn_blocking({
-        let r = res_dir.clone();
-        move || sync_skills_to_all_clis(&r)
-    })
-    .await
-    .map_err(|e| e.to_string())??;
-
-    let mcp_summary = if settings.auto_sync_a2a_mcp {
-        ensure_a2a_mcp_registered(&state.a2a_base_url())?
+    let skills_report = if settings.auto_sync_skills {
+        Some(
+            tauri::async_runtime::spawn_blocking({
+                let r = res_dir.clone();
+                move || sync_skills_to_all_clis(&r)
+            })
+            .await
+            .map_err(|e| e.to_string())??,
+        )
     } else {
-        McpSyncSummary {
-            server_id: "a2a-hub".into(),
-            results: vec![],
-        }
+        None
+    };
+
+    // Never auto-inject MCP servers on bootstrap unless user explicitly enabled auto_sync_a2a_mcp.
+    let mcp_summary = if settings.auto_sync_a2a_mcp {
+        Some(ensure_a2a_mcp_registered(&app_data, &state.a2a_base_url())?)
+    } else {
+        None
     };
 
     let a2a_status = if settings.auto_start_a2a {
-        state
-            .a2a
-            .ensure_started(&app, &app_data, &res_dir, settings.a2a_port)
-            .await
-            .ok()
+        Some(
+            state
+                .a2a
+                .ensure_started(&app, &app_data, &res_dir, settings.a2a_port)
+                .await?,
+        )
     } else {
         Some(state.a2a.status(&app_data, settings.a2a_port).await)
     };
 
     let mut next_settings = settings;
     next_settings.setup_completed = true;
-    let _ = state.save_settings(&next_settings);
+    state.save_settings(&next_settings)?;
 
     Ok(serde_json::json!({
         "skills": skills_report,
         "mcp": mcp_summary,
         "a2a": a2a_status,
         "settings": next_settings,
+    }))
+}
+
+/// Atomically stops old A2A, updates settings & managed MCP URL (if registered), restarts on new port, and verifies health.
+#[tauri::command]
+pub async fn apply_a2a_port(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    new_port: u16,
+) -> Result<Value, String> {
+    if !(1024..=65535).contains(&new_port) {
+        return Err("A2A port must be between 1024 and 65535.".into());
+    }
+    let was_running = state.a2a.health_check(state.settings.lock().a2a_port).await;
+    state.a2a.stop();
+
+    let mut next = state.settings.lock().clone();
+    next.a2a_port = new_port;
+    state.save_settings(&next)?;
+
+    let new_url = format!("http://127.0.0.1:{new_port}");
+    update_managed_a2a_url_if_present(&state.app_data_dir, &new_url)?;
+
+    let status = if was_running || next.auto_start_a2a {
+        state
+            .a2a
+            .ensure_started(&app, &state.app_data_dir, &state.resource_dir, new_port)
+            .await?
+    } else {
+        state.a2a.status(&state.app_data_dir, new_port).await
+    };
+
+    Ok(serde_json::json!({
+        "settings": next,
+        "a2a": status,
     }))
 }
 
@@ -268,23 +344,29 @@ pub async fn a2a_update_from_github(app: AppHandle, state: State<'_, AppState>) 
 }
 
 #[tauri::command]
-pub fn mcp_list() -> Vec<UnifiedMcpServer> {
-    list_unified_mcp_servers()
+pub fn mcp_list(state: State<'_, AppState>) -> Vec<UnifiedMcpServer> {
+    list_unified_mcp_servers(&state.app_data_dir)
 }
 
 #[tauri::command]
-pub fn mcp_upsert_all(server: UnifiedMcpServer) -> Result<McpSyncSummary, String> {
-    upsert_mcp_all_clients(server)
+pub fn mcp_upsert_all(
+    state: State<'_, AppState>,
+    server: UnifiedMcpServer,
+) -> Result<McpSyncSummary, String> {
+    upsert_mcp_all_clients(&state.app_data_dir, server)
 }
 
 #[tauri::command]
-pub fn mcp_remove_all(server_id: String) -> Result<McpSyncSummary, String> {
-    remove_mcp_all_clients(&server_id)
+pub fn mcp_remove_all(
+    state: State<'_, AppState>,
+    server_id: String,
+) -> Result<McpSyncSummary, String> {
+    remove_mcp_all_clients(&state.app_data_dir, &server_id)
 }
 
 #[tauri::command]
 pub fn mcp_sync_a2a(state: State<'_, AppState>) -> Result<McpSyncSummary, String> {
-    ensure_a2a_mcp_registered(&state.a2a_base_url())
+    ensure_a2a_mcp_registered(&state.app_data_dir, &state.a2a_base_url())
 }
 
 #[tauri::command]
@@ -321,6 +403,7 @@ pub async fn chat_submit(
     state: State<'_, AppState>,
     prompt: String,
     routing_mode: Option<String>,
+    attachments: Option<Vec<SavedAttachment>>,
 ) -> Result<ChatRouteResult, String> {
     let settings = state.settings.lock().clone();
     let mode = routing_mode.unwrap_or(settings.routing_mode);
@@ -338,6 +421,44 @@ pub async fn chat_submit(
             message_id,
             prompt,
             mode,
+            attachments.unwrap_or_default(),
         )
         .await
+}
+
+#[tauri::command]
+pub fn chat_cancel(state: State<'_, AppState>) {
+    state.orchestrator.cancel_active(&state.pty);
+}
+
+#[tauri::command]
+pub fn workspace_load(state: State<'_, AppState>) -> WorkspaceData {
+    let ws_dir = state.settings.lock().workspace_dir.clone();
+    load_workspace(&state.app_data_dir, &ws_dir)
+}
+
+#[tauri::command]
+pub fn workspace_save(state: State<'_, AppState>, data: WorkspaceData) -> Result<(), String> {
+    let ws_dir = state.settings.lock().workspace_dir.clone();
+    save_workspace(&state.app_data_dir, &ws_dir, &data)
+}
+
+#[tauri::command]
+pub fn attach_image_png(
+    state: State<'_, AppState>,
+    data_url: String,
+    label: String,
+) -> Result<SavedAttachment, String> {
+    let ws_dir = state.settings.lock().workspace_dir.clone();
+    save_attachment_png(&ws_dir, &state.app_data_dir, &data_url, &label)
+}
+
+#[tauri::command]
+pub async fn update_check() -> Result<UpdateInfo, String> {
+    check_for_updates().await
+}
+
+#[tauri::command]
+pub async fn update_download_and_open(app: AppHandle, info: UpdateInfo) -> Result<String, String> {
+    download_and_launch_update(&app, &info).await
 }

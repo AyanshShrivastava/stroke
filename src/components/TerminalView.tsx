@@ -71,39 +71,77 @@ export default function TerminalView({ ptyId, darkMode }: TerminalViewProps) {
       }
     };
 
-    // Replay ring buffer history so tabs/pop-out windows show full live output
-    let cancelled = false;
-    void strokeApi
-      .ptyHistory(ptyId)
-      .then((buf) => {
-        if (!cancelled && buf) term.write(buf);
-      })
-      .catch(() => {})
-      .finally(() => {
-        if (!cancelled) syncSize();
-      });
-
     const inputDisposable = term.onData((data) => {
       void strokeApi.ptyWrite(ptyId, data);
     });
 
+    // Subscribe to live output FIRST into a buffer before loading history so
+    // bytes arriving during startup are neither lost nor duplicated.
+    let cancelled = false;
+    let historyReady = false;
+    const pendingChunks: string[] = [];
     let unlistenOutput: (() => void) | undefined;
-    void strokeApi.onPtyOutput((ev) => {
-      if (ev.id === ptyId) term.write(ev.data);
-    }).then((fn) => {
-      if (cancelled) fn();
-      else unlistenOutput = fn;
-    });
-
     let unlistenExit: (() => void) | undefined;
-    void strokeApi.onPtyExit((ev) => {
-      if (ev.id === ptyId) {
-        term.writeln(`\r\n\x1b[90m[process exited with code ${ev.exitCode ?? "unknown"}]\x1b[0m`);
+
+    void (async () => {
+      const outFn = await strokeApi.onPtyOutput((ev) => {
+        if (ev.id !== ptyId) return;
+        if (!historyReady) {
+          pendingChunks.push(ev.data);
+        } else {
+          term.write(ev.data);
+        }
+      });
+      if (cancelled) {
+        outFn();
+        return;
       }
-    }).then((fn) => {
-      if (cancelled) fn();
-      else unlistenExit = fn;
-    });
+      unlistenOutput = outFn;
+
+      const exitFn = await strokeApi.onPtyExit((ev) => {
+        if (ev.id === ptyId) {
+          term.writeln(`\r\n\x1b[90m[process exited with code ${ev.exitCode ?? "unknown"}]\x1b[0m`);
+        }
+      });
+      if (cancelled) {
+        exitFn();
+        return;
+      }
+      unlistenExit = exitFn;
+
+      let history = "";
+      try {
+        history = await strokeApi.ptyHistory(ptyId);
+      } catch {
+        history = "";
+      }
+      if (cancelled) return;
+
+      if (history) {
+        term.write(history);
+      }
+
+      // Deduplicate any exact suffix overlap between ring-buffer history and queued live chunks.
+      const queued = pendingChunks.join("");
+      pendingChunks.length = 0;
+      if (queued) {
+        let overlap = 0;
+        if (history) {
+          const maxCheck = Math.min(history.length, queued.length, 4096);
+          for (let len = maxCheck; len > 0; len--) {
+            if (history.endsWith(queued.slice(0, len))) {
+              overlap = len;
+              break;
+            }
+          }
+        }
+        const tail = queued.slice(overlap);
+        if (tail) term.write(tail);
+      }
+
+      historyReady = true;
+      syncSize();
+    })();
 
     const ro = new ResizeObserver(() => syncSize());
     ro.observe(el);

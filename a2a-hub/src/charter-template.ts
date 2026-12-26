@@ -23,7 +23,7 @@ export function buildPeerTeamProtocolPrompt(
     "3. **Communicate, Debate & Record Decisions**: Broadcast progress, ask peers for second opinions (`kind: \"critique\"` or `\"direct\"`), and when a shared technical or creative decision is reached, record or endorse it on the blackboard via `blackboard_record_decision`.",
     "4. **Mandatory Mutual Peer Review**: Never mark your own task complete. When finished, release your locks and call `board_submit_for_review`. When you see a peer's task in *Needs Peer Review*, inspect the actual files/output and call `board_review_task` (`approved` or `changes_requested` with specific feedback).",
     "5. **Clean Quota / Blocker Handoffs**: If you hit a rate limit, context limit, blocker, or need to stop mid-task, ALWAYS call `a2a_post_handoff` with what is done, what remains, exact files/resources touched, and the immediate next step so a peer can pick up immediately.",
-    "6. **Respect External Ports**: Never disturb or bind over `localhost:8501` (reserved for the Roblox Animation Previewer).",
+    "6. **Respect External Ports**: Never disturb or bind over other local dev servers configured by the user.",
   ].join("\n");
 }
 

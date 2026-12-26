@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { extractSkillMentions } from "./lib/router";
 import { isTauriRuntime, strokeApi } from "./lib/tauri";
@@ -10,33 +10,82 @@ import type {
   ChatMessage,
   PtySessionInfo,
   RuntimeEnvironment,
+  SavedAttachment,
+  SavedChatMessage,
+  SavedConversation,
+  SettingsTab,
   SkillSummary,
   StrokeSettings,
   UnifiedMcpServer,
+  UpdateInfo,
+  UpdateProgressEvent,
+  WorkspaceData,
+  WorkspaceProject,
 } from "./types/stroke";
-import AgentsView from "./components/AgentsView";
 import CommandPalette from "./components/CommandPalette";
-import McpHubView from "./components/McpHubView";
 import SettingsView from "./components/SettingsView";
 import SetupWizard from "./components/SetupWizard";
 import Sidebar from "./components/Sidebar";
 import StrokeLogo from "./components/StrokeLogo";
-import SwarmBoardView from "./components/SwarmBoardView";
 import TerminalDrawer from "./components/TerminalDrawer";
 import TerminalView from "./components/TerminalView";
 import UnifiedChatView from "./components/UnifiedChatView";
-import SkillsVaultView from "./components/SkillsVaultView";
 
 const DEFAULT_SETTINGS: StrokeSettings = {
   workspaceDir: "",
   a2aPort: 4310,
   autoStartA2a: true,
   autoSyncSkills: true,
-  autoSyncA2aMcp: true,
+  autoSyncA2aMcp: false,
+  autoCheckUpdates: true,
+  autoDownloadUpdates: false,
   routingMode: "auto",
   theme: "dark",
   setupCompleted: false,
 };
+
+function makeId(prefix: string): string {
+  return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+}
+
+function titleFromPrompt(prompt: string): string {
+  const clean = prompt.trim().replace(/\s+/g, " ");
+  if (!clean) return "New chat";
+  return clean.length > 44 ? `${clean.slice(0, 44)}…` : clean;
+}
+
+function toSavedMessage(m: ChatMessage): SavedChatMessage {
+  return {
+    id: m.id,
+    role: m.role,
+    text: m.text,
+    rawActivity: m.rawActivity ?? null,
+    agentId: m.agentId ?? null,
+    activeAgents: m.activeAgents ?? null,
+    escalated: m.escalated ?? null,
+    authRequired: m.authRequired ?? null,
+    timestamp: m.timestamp,
+    skillsMentioned: m.skillsMentioned ?? null,
+    attachments: m.attachments ?? null,
+  };
+}
+
+function fromSavedMessage(m: SavedChatMessage): ChatMessage {
+  return {
+    id: m.id,
+    role: m.role,
+    text: m.text,
+    rawActivity: m.rawActivity ?? undefined,
+    agentId: m.agentId ?? undefined,
+    activeAgents: m.activeAgents ?? undefined,
+    escalated: m.escalated ?? undefined,
+    authRequired: m.authRequired ?? undefined,
+    pending: false,
+    timestamp: m.timestamp,
+    skillsMentioned: m.skillsMentioned ?? undefined,
+    attachments: m.attachments ?? undefined,
+  };
+}
 
 function StandaloneTerminalWindow({ ptyId, agentId }: { ptyId: string; agentId: string }) {
   return (
@@ -75,6 +124,18 @@ function MainStrokeApp() {
   const [env, setEnv] = useState<RuntimeEnvironment | null>(null);
   const [showSetup, setShowSetup] = useState(false);
   const [activeView, setActiveView] = useState<AppView>("chat");
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>("general");
+
+  // Workspace persistence: projects & saved conversations
+  const [projects, setProjects] = useState<WorkspaceProject[]>([]);
+  const [conversations, setConversations] = useState<SavedConversation[]>([]);
+  const [activeProjectId, setActiveProjectId] = useState<string | null>(null);
+  const [activeConversationId, setActiveConversationId] = useState<string | null>(null);
+  const workspaceLoadedRef = useRef(false);
+  const bootedRef = useRef(false);
+  const activeConversationIdRef = useRef<string | null>(null);
+
+  // Runtime state
   const [sessions, setSessions] = useState<PtySessionInfo[]>([]);
   const [activePtyId, setActivePtyId] = useState<string | null>(null);
   const [terminalOpen, setTerminalOpen] = useState(false);
@@ -82,19 +143,30 @@ function MainStrokeApp() {
   const [a2aSnapshot, setA2aSnapshot] = useState<A2ASnapshot | null>(null);
   const [mcpServers, setMcpServers] = useState<UnifiedMcpServer[]>([]);
   const [skills, setSkills] = useState<SkillSummary[]>([]);
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [sending, setSending] = useState(false);
   const [chatError, setChatError] = useState<string | null>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [composerPrefill, setComposerPrefill] = useState<string | null>(null);
+  const [upgradingNode, setUpgradingNode] = useState(false);
+
+  // Updater state
+  const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
+  const [updateProgress, setUpdateProgress] = useState<UpdateProgressEvent | null>(null);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [downloadingUpdate, setDownloadingUpdate] = useState(false);
+
   const [toast, setToast] = useState<{ text: string; kind: "info" | "error" } | null>(null);
 
   const showToast = useCallback((text: string, kind: "info" | "error" = "info") => {
     setToast({ text, kind });
     window.setTimeout(() => {
       setToast((cur) => (cur?.text === text ? null : cur));
-    }, 3400);
+    }, 3800);
   }, []);
+
+  useEffect(() => {
+    activeConversationIdRef.current = activeConversationId;
+  }, [activeConversationId]);
 
   const darkMode = settings.theme === "dark";
 
@@ -104,8 +176,7 @@ function MainStrokeApp() {
 
   const refreshEnv = useCallback(async () => {
     if (!inTauri) return;
-    const next = await strokeApi.checkEnvironment();
-    setEnv(next);
+    setEnv(await strokeApi.checkEnvironment());
   }, [inTauri]);
 
   const refreshA2a = useCallback(async () => {
@@ -116,7 +187,7 @@ function MainStrokeApp() {
       try {
         setA2aSnapshot(await strokeApi.a2aSnapshot());
       } catch {
-        // Ignore transient startup race
+        // Transient startup race
       }
     } else {
       setA2aSnapshot(null);
@@ -138,15 +209,113 @@ function MainStrokeApp() {
     setSessions(await strokeApi.ptyList());
   }, [inTauri]);
 
+  const runUpdateCheck = useCallback(
+    async (silent = false) => {
+      if (!inTauri) return;
+      setCheckingUpdate(true);
+      try {
+        const info = await strokeApi.updateCheck();
+        setUpdateInfo(info);
+        if (info.updateAvailable && !silent) {
+          showToast(`Stroke v${info.latestVersion} is available in Settings → Updates.`);
+        }
+        return info;
+      } catch (e) {
+        if (!silent) showToast(`Update check failed: ${String(e)}`, "error");
+        return null;
+      } finally {
+        setCheckingUpdate(false);
+      }
+    },
+    [inTauri, showToast]
+  );
+
+  const runDownloadUpdate = useCallback(
+    async (infoOverride?: UpdateInfo) => {
+      const target = infoOverride ?? updateInfo;
+      if (!inTauri || !target || !target.updateAvailable || !target.assetUrl) return;
+      setDownloadingUpdate(true);
+      setUpdateProgress(null);
+      try {
+        const path = await strokeApi.updateDownloadAndOpen(target);
+        showToast(`Downloaded installer to ${path}`);
+      } catch (e) {
+        showToast(`Update download failed: ${String(e)}`, "error");
+      } finally {
+        setDownloadingUpdate(false);
+      }
+    },
+    [inTauri, updateInfo, showToast]
+  );
+
+  // Boot sequence: load settings, workspace, start A2A if autoStartA2a is enabled, check updates.
   useEffect(() => {
-    if (!inTauri) return;
+    if (!inTauri || bootedRef.current) return;
+    bootedRef.current = true;
     void (async () => {
       const s = await strokeApi.getSettings();
       setSettings(s);
       setShowSetup(!s.setupCompleted);
-      await Promise.all([refreshEnv(), refreshSkills(), refreshMcp(), refreshA2a(), refreshPtys()]);
+
+      try {
+        const ws = await strokeApi.workspaceLoad();
+        setProjects(ws.projects ?? []);
+        setConversations(ws.conversations ?? []);
+        setActiveProjectId(ws.activeProjectId ?? null);
+        setActiveConversationId(ws.activeConversationId ?? null);
+      } catch {
+        // Fresh workspace
+      } finally {
+        workspaceLoadedRef.current = true;
+      }
+
+      await Promise.all([refreshEnv(), refreshSkills(), refreshMcp(), refreshPtys()]);
+
+      // Auto-restart A2A Hub on launch when configured and setup is complete
+      if (s.setupCompleted && s.autoStartA2a) {
+        try {
+          const st = await strokeApi.a2aStart();
+          setA2aStatus(st);
+          if (st.running) {
+            setA2aSnapshot(await strokeApi.a2aSnapshot());
+          }
+        } catch (err) {
+          showToast(`A2A Hub failed to auto-start: ${String(err)}`, "error");
+          await refreshA2a();
+        }
+      } else {
+        await refreshA2a();
+      }
+
+      // Check for new releases automatically
+      if (s.autoCheckUpdates) {
+        const info = await runUpdateCheck(true);
+        if (info?.updateAvailable) {
+          showToast(`Stroke v${info.latestVersion} is ready — open Settings → Updates.`);
+          if (s.autoDownloadUpdates && info.assetUrl) {
+            void runDownloadUpdate(info);
+          }
+        }
+      }
     })();
-  }, [inTauri, refreshEnv, refreshSkills, refreshMcp, refreshA2a, refreshPtys]);
+  }, [inTauri, refreshEnv, refreshSkills, refreshMcp, refreshA2a, refreshPtys, runUpdateCheck, runDownloadUpdate, showToast]);
+
+  // Debounced persistence of projects & conversations into workspace.json + <workspace>/.stroke/workspace.json
+  useEffect(() => {
+    if (!inTauri || !workspaceLoadedRef.current) return;
+    const timer = window.setTimeout(() => {
+      const payload: WorkspaceData = {
+        projects,
+        conversations,
+        activeProjectId,
+        activeConversationId,
+      };
+      void strokeApi.workspaceSave(payload).catch(() => {
+        // Keep UI responsive; next mutation retries
+      });
+    }, 350);
+    return () => window.clearTimeout(timer);
+  }, [inTauri, projects, conversations, activeProjectId, activeConversationId]);
 
   // Live backend event subscriptions
   useEffect(() => {
@@ -154,27 +323,35 @@ function MainStrokeApp() {
     const unlisteners: (() => void)[] = [];
     void strokeApi.onA2aSnapshot((snap) => setA2aSnapshot(snap)).then((fn) => unlisteners.push(fn));
     void strokeApi.onPtyExit(() => void refreshPtys()).then((fn) => unlisteners.push(fn));
+    void strokeApi.onUpdateProgress((ev) => setUpdateProgress(ev)).then((fn) => unlisteners.push(fn));
     void strokeApi
       .onChatStream((ev) => {
-        setMessages((prev) => {
-          const idx = prev.findIndex((m) => m.id === ev.messageId);
-          const nextMsg: ChatMessage = {
-            id: ev.messageId,
-            role: "assistant",
-            text: ev.text,
-            agentId: ev.agentId,
-            escalated: ev.escalated,
-            authRequired: ev.authRequired,
-            pending: !ev.done,
-            timestamp: new Date().toISOString(),
-          };
-          if (idx >= 0) {
-            const copy = [...prev];
-            copy[idx] = nextMsg;
-            return copy;
-          }
-          return [...prev, nextMsg];
-        });
+        const targetId = activeConversationIdRef.current;
+        if (!targetId) return;
+        const now = new Date().toISOString();
+        setConversations((prev) =>
+          prev.map((conv) => {
+            if (conv.id !== targetId) return conv;
+            const msgs = [...conv.messages];
+            const idx = msgs.findIndex((m) => m.id === ev.messageId);
+            const updated: SavedChatMessage = {
+              id: ev.messageId,
+              role: "assistant",
+              text: ev.text,
+              rawActivity: ev.rawActivity || null,
+              agentId: ev.agentId,
+              activeAgents: ev.activeAgents,
+              escalated: ev.escalated,
+              authRequired: ev.authRequired,
+              timestamp: now,
+              skillsMentioned: null,
+              attachments: null,
+            };
+            if (idx >= 0) msgs[idx] = updated;
+            else msgs.push(updated);
+            return { ...conv, messages: msgs, updatedAt: now };
+          })
+        );
         if (ev.escalated) void refreshA2a();
         if (ev.done) setSending(false);
       })
@@ -184,7 +361,7 @@ function MainStrokeApp() {
     };
   }, [inTauri, refreshA2a, refreshPtys]);
 
-  // Global keyboard shortcuts: Cmd/Ctrl+K (Palette), Cmd/Ctrl+` (Terminals)
+  // Global keyboard shortcuts: Cmd/Ctrl+K (Palette), Cmd/Ctrl+` (Terminals), Cmd/Ctrl+, (Settings)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
@@ -193,29 +370,82 @@ function MainStrokeApp() {
       } else if ((e.metaKey || e.ctrlKey) && e.key === "`") {
         e.preventDefault();
         setTerminalOpen((v) => !v);
+      } else if ((e.metaKey || e.ctrlKey) && e.key === ",") {
+        e.preventDefault();
+        setActiveView("settings");
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
+  // Persist FIRST, update React state only after backend confirms success.
   const handleSaveSettings = async (next: StrokeSettings) => {
-    setSettings(next);
-    if (inTauri) await strokeApi.saveSettings(next);
+    if (!inTauri) {
+      setSettings(next);
+      return;
+    }
+    try {
+      const saved = await strokeApi.saveSettings(next);
+      setSettings(saved);
+    } catch (e) {
+      showToast(`Could not save settings: ${String(e)}`, "error");
+    }
+  };
+
+  const handleApplyA2aPort = async (port: number) => {
+    if (!inTauri) return;
+    const res = await strokeApi.applyA2aPort(port);
+    setSettings(res.settings);
+    setA2aStatus(res.a2a);
+    await Promise.all([refreshMcp(), refreshA2a()]);
   };
 
   const handlePickWorkspace = async () => {
     if (!inTauri) return;
-    const selected = await openDialog({ directory: true, multiple: false, title: "Select Game Project Folder" });
+    const selected = await openDialog({
+      directory: true,
+      multiple: false,
+      title: "Select Workspace Folder",
+    });
     if (typeof selected === "string" && selected) {
       await handleSaveSettings({ ...settings, workspaceDir: selected });
     }
   };
 
+  const handleAddProject = async () => {
+    if (!inTauri) return;
+    const selected = await openDialog({
+      directory: true,
+      multiple: false,
+      title: "Add Project Folder",
+    });
+    if (typeof selected !== "string" || !selected) return;
+    const name = selected.split(/[/\\]/).filter(Boolean).pop() || selected;
+    const existing = projects.find((p) => p.path === selected);
+    if (existing) {
+      setActiveProjectId(existing.id);
+      await handleSaveSettings({ ...settings, workspaceDir: existing.path });
+      return;
+    }
+    const created: WorkspaceProject = {
+      id: makeId("proj"),
+      name,
+      path: selected,
+      createdAt: new Date().toISOString(),
+    };
+    setProjects((prev) => [created, ...prev]);
+    setActiveProjectId(created.id);
+    await handleSaveSettings({ ...settings, workspaceDir: selected });
+    showToast(`Added project ${name}`);
+  };
+
   const handleLaunchAgent = async (agentId: AgentId, popOut: boolean, loginMode = false) => {
     if (!inTauri) return;
     try {
-      const existing = !loginMode ? sessions.find((s) => s.agentId === agentId && s.running) : undefined;
+      const existing = !loginMode
+        ? sessions.find((s) => s.agentId === agentId && s.running)
+        : undefined;
       let info = existing;
       if (!info) {
         const extraArgs =
@@ -229,7 +459,12 @@ function MainStrokeApp() {
         const title = loginMode
           ? `${agentId.charAt(0).toUpperCase() + agentId.slice(1)} Sign-In`
           : agentId.charAt(0).toUpperCase() + agentId.slice(1);
-        info = await strokeApi.ptySpawnAgent(agentId, settings.workspaceDir || undefined, extraArgs, title);
+        info = await strokeApi.ptySpawnAgent(
+          agentId,
+          settings.workspaceDir || undefined,
+          extraArgs,
+          title
+        );
         await refreshPtys();
       }
       setActivePtyId(info.id);
@@ -240,6 +475,27 @@ function MainStrokeApp() {
       }
     } catch (e) {
       showToast(String(e), "error");
+    }
+  };
+
+  const handleInstallCli = async (cliId: string) => {
+    await strokeApi.installCliTool(cliId);
+    await Promise.all([refreshEnv(), refreshSkills()]);
+    showToast(`Installed ${cliId} & synced skills — opening sign-in window`);
+    await handleLaunchAgent(cliId as AgentId, true, true);
+  };
+
+  const handleUpgradeNode = async () => {
+    if (!inTauri) return;
+    setUpgradingNode(true);
+    try {
+      const nextEnv = await strokeApi.upgradeNode();
+      setEnv(nextEnv);
+      showToast(`Node.js upgraded to ${nextEnv.nodeVersion ?? "latest"}`);
+    } catch (e) {
+      showToast(`Node upgrade failed: ${String(e)}`, "error");
+    } finally {
+      setUpgradingNode(false);
     }
   };
 
@@ -257,23 +513,58 @@ function MainStrokeApp() {
     await refreshPtys();
   };
 
-  const handleSend = async (prompt: string) => {
+  const handleNewChat = () => {
+    setActiveConversationId(null);
+    setChatError(null);
+    setActiveView("chat");
+  };
+
+  const handleSend = async (prompt: string, attachments: SavedAttachment[]) => {
     if (!inTauri) return;
     setChatError(null);
     setSending(true);
+    const now = new Date().toISOString();
     const skillsMentioned = extractSkillMentions(prompt);
-    setMessages((prev) => [
-      ...prev,
-      {
-        id: `user-${Date.now()}`,
-        role: "user",
-        text: prompt,
-        timestamp: new Date().toISOString(),
-        skillsMentioned,
-      },
-    ]);
+    const userMsg: ChatMessage = {
+      id: makeId("user"),
+      role: "user",
+      text: prompt,
+      timestamp: now,
+      skillsMentioned,
+      attachments: attachments.length > 0 ? attachments : undefined,
+    };
+
+    let convId = activeConversationId;
+    if (!convId) {
+      convId = makeId("chat");
+      const newConv: SavedConversation = {
+        id: convId,
+        projectId: activeProjectId,
+        title: titleFromPrompt(prompt),
+        messages: [toSavedMessage(userMsg)],
+        createdAt: now,
+        updatedAt: now,
+      };
+      setConversations((prev) => [newConv, ...prev]);
+      setActiveConversationId(convId);
+      activeConversationIdRef.current = convId;
+    } else {
+      const cid = convId;
+      setConversations((prev) =>
+        prev.map((c) =>
+          c.id === cid
+            ? {
+                ...c,
+                messages: [...c.messages, toSavedMessage(userMsg)],
+                updatedAt: now,
+              }
+            : c
+        )
+      );
+    }
+
     try {
-      const res = await strokeApi.chatSubmit(prompt, settings.routingMode);
+      const res = await strokeApi.chatSubmit(prompt, settings.routingMode, attachments);
       await refreshPtys();
       if (res.escalated) void refreshA2a();
     } catch (e) {
@@ -281,6 +572,25 @@ function MainStrokeApp() {
       setSending(false);
     }
   };
+
+  const handleCancelChat = async () => {
+    if (!inTauri) return;
+    await strokeApi.chatCancel();
+    setSending(false);
+  };
+
+  const activeConversation = conversations.find((c) => c.id === activeConversationId) ?? null;
+  const activeMessages: ChatMessage[] = activeConversation
+    ? activeConversation.messages.map((m, idx, arr) => {
+        const msg = fromSavedMessage(m);
+        if (sending && idx === arr.length - 1 && msg.role === "assistant") {
+          msg.pending = true;
+        }
+        return msg;
+      })
+    : [];
+  const activeProject =
+    projects.find((p) => p.id === (activeConversation?.projectId ?? activeProjectId)) ?? null;
 
   if (!inTauri) {
     return (
@@ -290,8 +600,7 @@ function MainStrokeApp() {
           Stroke is a native desktop app
         </h1>
         <p className="mt-2 max-w-md text-sm text-[var(--stroke-ink-muted)]">
-          Stroke ships exclusively as macOS (<code>.dmg</code>), Windows (<code>.exe</code>), and Linux installers — no
-          web app or standalone CLI.
+          Download the macOS (<code>.dmg</code>), Windows (<code>.exe</code>), or Linux installer — no web app or CLI.
         </p>
       </div>
     );
@@ -301,7 +610,12 @@ function MainStrokeApp() {
     return (
       <SetupWizard
         env={env}
+        upgradingNode={upgradingNode}
+        onUpgradeNode={handleUpgradeNode}
         onRefreshEnv={refreshEnv}
+        onOpenCliOauth={async (id) => {
+          await handleLaunchAgent(id, true, true);
+        }}
         onComplete={async () => {
           const s = await strokeApi.getSettings();
           setSettings(s);
@@ -312,34 +626,50 @@ function MainStrokeApp() {
     );
   }
 
-  const runningPtyCount = sessions.filter((s) => s.running).length;
-  const activeTaskCount = a2aSnapshot
-    ? a2aSnapshot.stats.openTasks + a2aSnapshot.stats.inProgressTasks + a2aSnapshot.stats.needsReviewTasks
-    : 0;
-
   return (
     <div className="stroke-canvas flex h-screen w-screen overflow-hidden">
       <Sidebar
         activeView={activeView}
         onSelectView={setActiveView}
-        skillCount={skills.length}
-        runningPtyCount={runningPtyCount}
-        a2aStatus={a2aStatus}
-        activeTaskCount={activeTaskCount}
-        workspaceDir={settings.workspaceDir}
-        darkMode={darkMode}
-        onToggleDarkMode={() => void handleSaveSettings({ ...settings, theme: darkMode ? "light" : "dark" })}
-        onPickWorkspace={() => void handlePickWorkspace()}
-        onToggleTerminals={() => setTerminalOpen((v) => !v)}
+        projects={projects}
+        activeProjectId={activeProjectId}
+        onSelectProject={(pid) => {
+          setActiveProjectId(pid);
+          const proj = projects.find((p) => p.id === pid);
+          if (proj) void handleSaveSettings({ ...settings, workspaceDir: proj.path });
+        }}
+        onAddProject={() => void handleAddProject()}
+        onDeleteProject={(pid) => {
+          setProjects((prev) => prev.filter((p) => p.id !== pid));
+          if (activeProjectId === pid) setActiveProjectId(null);
+        }}
+        conversations={conversations}
+        activeConversationId={activeConversationId}
+        onSelectConversation={(id) => {
+          setActiveConversationId(id);
+          setChatError(null);
+        }}
+        onNewChat={handleNewChat}
+        onDeleteConversation={(id) => {
+          setConversations((prev) => prev.filter((c) => c.id !== id));
+          if (activeConversationId === id) setActiveConversationId(null);
+        }}
         onOpenCommandPalette={() => setPaletteOpen(true)}
-        terminalOpen={terminalOpen}
+        a2aStatus={a2aStatus}
+        updateAvailable={Boolean(updateInfo?.updateAvailable)}
+        darkMode={darkMode}
+        onToggleDarkMode={() =>
+          void handleSaveSettings({ ...settings, theme: darkMode ? "light" : "dark" })
+        }
       />
 
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
         <main className="min-h-0 flex-1 overflow-hidden">
-          {activeView === "chat" && (
+          {activeView === "chat" ? (
             <UnifiedChatView
-              messages={messages}
+              chatTitle={activeConversation?.title ?? "New chat"}
+              projectName={activeProject?.name ?? null}
+              messages={activeMessages}
               skills={skills}
               a2aSnapshot={a2aSnapshot}
               routingMode={settings.routingMode}
@@ -347,17 +677,47 @@ function MainStrokeApp() {
               onClearPrefill={() => setComposerPrefill(null)}
               onChangeRoutingMode={(m) => void handleSaveSettings({ ...settings, routingMode: m })}
               onSend={handleSend}
-              onOpenSwarm={() => setActiveView("swarm")}
-              onOpenFreebuffTerminal={() => void handleLaunchAgent("freebuff", false)}
-              onOpenSkills={() => setActiveView("skills")}
+              onCancel={handleCancelChat}
+              onOpenSwarm={() => {
+                setSettingsTab("swarm");
+                setActiveView("settings");
+              }}
+              onOpenFreebuffTerminal={() => void handleLaunchAgent("freebuff", true, true)}
               sending={sending}
               error={chatError}
             />
-          )}
-          {activeView === "swarm" && (
-            <SwarmBoardView
-              status={a2aStatus}
-              snapshot={a2aSnapshot}
+          ) : (
+            <SettingsView
+              activeTab={settingsTab}
+              onSelectTab={setSettingsTab}
+              onBackToChat={() => setActiveView("chat")}
+              settings={settings}
+              env={env}
+              a2aStatus={a2aStatus}
+              a2aSnapshot={a2aSnapshot}
+              sessions={sessions}
+              skills={skills}
+              mcpServers={mcpServers}
+              updateInfo={updateInfo}
+              updateProgress={updateProgress}
+              checkingUpdate={checkingUpdate}
+              downloadingUpdate={downloadingUpdate}
+              upgradingNode={upgradingNode}
+              onSave={handleSaveSettings}
+              onApplyA2aPort={handleApplyA2aPort}
+              onPickWorkspace={handlePickWorkspace}
+              onReopenSetup={() => setShowSetup(true)}
+              onRefreshEnv={refreshEnv}
+              onUpgradeNode={handleUpgradeNode}
+              onInstallCli={handleInstallCli}
+              onLaunchAgent={handleLaunchAgent}
+              onSpawnShell={handleSpawnShell}
+              onKillPty={handleKillPty}
+              onPopOutSession={async (s) => {
+                await strokeApi.openTerminalWindow(s.id, s.agentId, s.title);
+              }}
+              onToggleTerminalDrawer={() => setTerminalOpen((v) => !v)}
+              onRefreshA2a={refreshA2a}
               onStartA2a={async () => {
                 await strokeApi.a2aStart();
                 await refreshA2a();
@@ -366,7 +726,6 @@ function MainStrokeApp() {
                 await strokeApi.a2aStop();
                 await refreshA2a();
               }}
-              onRefresh={refreshA2a}
               onCreateTask={async (title, description, priority) => {
                 await strokeApi.a2aCreateTask({ title, description, priority });
                 await refreshA2a();
@@ -379,63 +738,34 @@ function MainStrokeApp() {
                 await strokeApi.a2aUpdateCharter({ goal });
                 await refreshA2a();
               }}
-            />
-          )}
-          {activeView === "agents" && (
-            <AgentsView
-              env={env}
-              sessions={sessions}
-              onRefreshEnv={refreshEnv}
-              onInstallCli={async (id) => {
-                await strokeApi.installCliTool(id);
-                await refreshEnv();
-              }}
-              onLaunchAgent={handleLaunchAgent}
-              onPopOutSession={async (s) => {
-                await strokeApi.openTerminalWindow(s.id, s.agentId, s.title);
-              }}
-            />
-          )}
-          {activeView === "skills" && (
-            <SkillsVaultView
-              skills={skills}
               onRefreshSkills={refreshSkills}
               onUseSkillInStudio={(skillId) => {
                 setComposerPrefill(`@${skillId} `);
                 setActiveView("chat");
-                showToast(`Inserted @${skillId} into Studio composer`);
+                showToast(`Inserted @${skillId} into composer`);
               }}
-            />
-          )}
-          {activeView === "mcp" && (
-            <McpHubView
-              servers={mcpServers}
-              onRefresh={refreshMcp}
-              onUpsert={async (srv) => {
+              onRefreshMcp={refreshMcp}
+              onUpsertMcp={async (srv) => {
                 const res = await strokeApi.mcpUpsertAll(srv);
                 await refreshMcp();
                 return res;
               }}
-              onRemove={async (id) => {
+              onRemoveMcp={async (id) => {
                 const res = await strokeApi.mcpRemoveAll(id);
                 await refreshMcp();
                 return res;
               }}
-              onSyncA2a={async () => {
+              onSyncA2aMcp={async () => {
                 const res = await strokeApi.mcpSyncA2a();
                 await refreshMcp();
                 return res;
               }}
-            />
-          )}
-          {activeView === "settings" && (
-            <SettingsView
-              settings={settings}
-              a2aStatus={a2aStatus}
-              onSave={handleSaveSettings}
-              onPickWorkspace={handlePickWorkspace}
-              onReopenSetup={() => setShowSetup(true)}
-              onRefreshA2a={refreshA2a}
+              onCheckUpdate={async () => {
+                await runUpdateCheck(false);
+              }}
+              onDownloadUpdate={async () => {
+                await runDownloadUpdate();
+              }}
             />
           )}
         </main>
@@ -460,12 +790,16 @@ function MainStrokeApp() {
         open={paletteOpen}
         onClose={() => setPaletteOpen(false)}
         skills={skills}
-        onNavigate={setActiveView}
+        onNewChat={handleNewChat}
+        onOpenSettings={(tab) => {
+          setSettingsTab(tab);
+          setActiveView("settings");
+        }}
         onLaunchAgent={(id, pop) => void handleLaunchAgent(id, pop)}
         onUseSkill={(skillId) => {
           setComposerPrefill(`@${skillId} `);
           setActiveView("chat");
-          showToast(`Inserted @${skillId} into Studio composer`);
+          showToast(`Inserted @${skillId} into composer`);
         }}
         onToggleTerminals={() => setTerminalOpen((v) => !v)}
       />

@@ -5,8 +5,8 @@
 <h1 align="center">Stroke</h1>
 
 <p align="center">
-  <strong>Desktop multi-agent game-development studio.</strong><br />
-  Wraps Freebuff, OpenCode, Freepi, and Kilo inside one calm workspace with automatic A2A peer collaboration, unified 4-CLI MCP sync, separate native terminal windows, and 403 pre-loaded skills.
+  <strong>Minimalist desktop multi-agent game-development studio.</strong><br />
+  Wraps Freebuff, OpenCode, Freepi, and Kilo inside one calm Mist-inspired chat workspace with automatic A2A peer collaboration, unified 4-CLI MCP sync, screen sharing, auto-updates, and 403 pre-loaded skills.
 </p>
 
 <p align="center">
@@ -35,72 +35,66 @@
 | **Windows** | `.exe` (NSIS) & `.msi` | `x64` |
 | **Linux** | `.AppImage`, `.deb`, `.rpm` | `x86_64` |
 
-Get the latest installers from [GitHub Releases](https://github.com/AyanshShrivastava/stroke/releases/latest).
+Get the latest installers from [GitHub Releases](https://github.com/AyanshShrivastava/stroke/releases/latest). Stroke checks GitHub Releases automatically on launch and lets you download and launch matching installers right from **Settings → Updates**.
 
-> **Note:** Bundles are ad-hoc signed and resource-sealed on macOS (not Apple-notarized yet). On first launch, macOS may ask you to confirm via **System Settings → Privacy & Security → Open Anyway** (or run `xattr -cr ~/Applications/Stroke.app` / `/Applications/Stroke.app` if you previously hit Gatekeeper quarantine). On Windows, click *More info → Run anyway* if SmartScreen warns.
+> **Note:** Bundles are ad-hoc signed and resource-sealed on macOS (not Apple-notarized yet). On first launch, macOS may ask you to confirm via **System Settings → Privacy & Security → Open Anyway**. On Windows, click *More info → Run anyway* if SmartScreen warns.
 
 ---
 
 ## What Stroke Sets Up Automatically
 
-When you launch Stroke for the first time, its built-in **Setup Wizard** detects Node.js/npm and configures all four agents, skills, MCPs, and your offline A2A Hub:
+When you launch Stroke for the first time, its **Setup Wizard** verifies **Node.js `>= 22.15.0`** (Node **24 LTS** recommended — with one-click upgrade via Homebrew or `winget`) and requires **Freebuff** before launching (OpenCode, Freepi, and Kilo can be installed anytime):
 
 | Agent | Install Package | Role in Stroke | Config Path | Skills Path |
 | --- | --- | --- | --- | --- |
-| **Freebuff** | `freebuff` | Lead Router & Fast Builder (answers simple prompts directly) | `~/.agents/mcp.json` | `~/.agents/skills/` |
-| **OpenCode** | `@opencode/cli` | Multi-File Engineer & Reviewer (200+ providers, rotating free tier) | `~/.config/opencode/opencode.json` | `~/.config/opencode/skills/` |
-| **Freepi** | `free-pi-cli` (`npx` fallback) | Systems & Game-Logic Peer (free-tier allowances, Streamable HTTP MCP) | `~/.free-pi/agent/mcp.json` | `~/.agents/skills/` |
-| **Kilo** | `@kilocode/cli` | Architect & QA Verifier (Kilo Auto Free + BYOK) | `~/.config/kilo/kilo.jsonc` | `~/.config/kilo/skills/` |
+| **Freebuff** *(required)* | `freebuff` | Lead Builder & Primary Responder | `~/.agents/mcp.json` | `~/.agents/skills/` |
+| **OpenCode** | `@opencode/cli` | Multi-File Engineer & Reviewer (`mcp.servers` V2 format) | `~/.config/opencode/opencode.json` | `~/.config/opencode/skills/` |
+| **Freepi** | `free-pi-cli` (`npx` fallback) | Systems & Game-Logic Peer (requires Node `22.15+`) | `~/.free-pi/agent/mcp.json` | `~/.agents/skills/` |
+| **Kilo** | `@kilocode/cli` | Architect & QA Verifier (direct `mcp` + `enabled` format) | `~/.config/kilo/kilo.jsonc` | `~/.kilo/skills/` |
+
+When you install any CLI inside Stroke:
+1. All **403 bundled game-dev skills** are synced automatically (custom skills marked `.stroke-custom` are preserved across updates).
+2. The CLI's interactive **OAuth / sign-in terminal window opens automatically** so it works immediately.
+3. **MCP servers start at 0** — Stroke never scrapes or pre-fills your existing MCP configs.
 
 ---
 
 ## Key Features
 
-### 1. Hidden Freebuff-First Routing → Automatic A2A Escalation
-Send every prompt from Stroke's calm **Studio** composer:
-- **Simple questions** stay with **Freebuff** and return directly — zero A2A overhead or CLI clutter.
-- **Complex builds** (multi-file refactors, Roblox combat/VFX systems, Blender pipelines, architecture) trigger the bundled local **A2A Hub** (`http://127.0.0.1:4310`, leaving port `8501` free for Roblox Animation Previewer) and bring **OpenCode**, **Freepi**, and **Kilo** in as equal peers.
-- Switch anytime between **Auto**, **Solo**, and **Team (A2A)** modes in the composer.
+### 1. Minimalist Mist UI + Everything in Settings
+- Ultra-calm obsidian dark or warm ivory daylight canvas with Stroke's signature slow 90s drifting OKLCH aurora blend.
+- Clean left rail with **New Chat**, **Search (`⌘K`)**, **Projects**, **Recents**, and **Settings (`⌘,`)**.
+- All operational tools live neatly inside **Settings**: **General & Node.js**, **Agents & OAuth**, **Skills Vault**, **MCP Hub**, **Swarm / A2A**, **Terminals**, and **Updates**.
 
-### 2. Separate Native Terminal Windows (`portable-pty` + `xterm.js`)
-- Every CLI runs inside its own real OS PTY so agents can open and use terminals just like in their native CLIs.
-- Toggle the bottom **Terminal Drawer** (`⌘\`` / ``Ctrl+` ``) or click **Pop Out / Separate Window** to move any CLI or shell into its own dedicated OS window while preserving the full rolling scrollback buffer.
-- Need one-time device OAuth sign-in? Click **Sign In** on any agent card to finish auth in its live interactive terminal.
+### 2. Direct In-Chat Streaming, Attachments & Screen Sharing
+- Deterministic Stroke-owned routing sends simple questions directly to **Freebuff** and escalates complex builds to your local **A2A Hub** (`http://127.0.0.1:4310`), displaying crisp agent badges (`Freebuff` vs `4 AIs · A2A`), a live **Stop** button, and a collapsible **Activity** trace.
+- Click the **`+`** button in the composer to **Add Files**, **Add Folder**, **Add Images**, or **Share Screen / Window / Tab** (frames are captured as PNGs into `.stroke/attachments/`).
+- Projects and conversations automatically save to disk (`workspace.json` + `<workspace>/.stroke/workspace.json`).
 
-### 3. Single Unified "Add MCP Server" for All 4 CLIs
-Add any **Streamable HTTP** or **local stdio** MCP server **once** in **MCP Hub**:
-- Atomically merges into all 4 CLI config files (including JSONC parsing for Kilo and OpenCode's `mcp` remote/local schema).
-- Preserves existing servers and saves `*.stroke.bak` backups before writing.
-- Rejects legacy `/sse` URLs with a clear warning so Freepi stays healthy.
-- Automatically maintains the managed `a2a-hub` entry with peer-specific endpoints (`/mcp/freebuff`, `/mcp/opencode`, `/mcp/freepi`, `/mcp/kilo`).
+### 3. Unified MCP Hub (Starts at 0)
+- Add any **Streamable HTTP** or **local stdio** MCP server once and Stroke syncs it to each CLI using its exact native schema:
+  - Freebuff / Freepi: `mcpServers.<id>` (rejects legacy `/sse` URLs for Freepi)
+  - OpenCode V2: `mcp.servers.<id>` with `disabled: true`
+  - Kilo CLI: `mcp.<id>` with `enabled: true/false`
+- Optional **Connect A2A MCP** button inside Settings → MCP Hub (never injected automatically).
+- Saves `*.stroke.bak` backups before writing.
 
-### 4. 403 Pre-Loaded Game-Development Skills Vault
-Pre-bundled and secret-scanned snapshot of 403 skills covering **Roblox (129)**, **Blender (79)**, **3D & Art (67)**, **Game Design (25)**, **Desktop & Tauri (24)**, **Workflow & AI (24)**, **Backend & Infra (18)**, **UI & Web (15)**, **Security (13)**, and **Engines — Unity/Godot/Unreal/Three.js (9)**:
-- Instant search, category pills, and full `SKILL.md` reader drawer.
-- Type `@skill-name` right in the Studio composer with live autocomplete.
-- One-click **Sync All to 4 CLIs** and **Add Custom Skill** (writes across all skill directories simultaneously).
+### 4. Vendored A2A Hub & Separate Native Terminal Windows
+- Backed by vendored [`a2a-hub/`](./a2a-hub) with `freebuff`, `opencode`, `freepi`, and `kilo` peer presets. Automatically restarts on app launch when enabled, streams stdout/stderr to a rotating 5 MB log file, reinstalls dependencies automatically when `package-lock.json` changes, and supports atomic port switching with **Apply & Restart**.
+- **First-run note:** Installing A2A Hub dependencies runs `npm ci` (fallback `npm install`) once and requires internet access on first launch.
+- Toggle the bottom **Terminal Drawer** (`⌘\`` / ``Ctrl+` ``) or pop any CLI out into a separate native OS window with race-free history + live output streaming.
 
-### 5. Live Swarm Board (Vendored A2A Hub)
-Built-in collaboration view backed by your vendored [AyanshShrivastava/A2A](https://github.com/AyanshShrivastava/A2A) hub:
-- Peer status cards (`active`, `reviewing`, `idle`, `rate_limited`, `offline`).
-- Kanban task columns (`Open`, `In Progress`, `Peer Review`, `Done`).
-- Live peer message feed with human steering notes, active resource locks, blackboard decisions, and handoff tracking.
-- **Update A2A from GitHub** button inside Settings.
+### 5. 403 Pre-Loaded Game-Development Skills
+Pre-bundled and secret-scanned snapshot covering **Roblox (129)**, **Blender (79)**, **3D & Art (67)**, **Game Design (25)**, **Desktop & Tauri (24)**, **Workflow & AI (24)**, **Backend & Infra (18)**, **UI & Web (15)**, **Security (13)**, and **Engines — Unity/Godot/Unreal/Three.js (9)** with safe YAML frontmatter escaping and `@skill-name` composer autocomplete.
 
----
-
-## Architecture
-
-- **Frontend:** React 19, TypeScript, Tailwind CSS v4, Lucide Icons, `xterm.js` — Mist-inspired calm ivory/obsidian surfaces with a slow 90s drifting OKLCH hue cycle.
-- **Native Shell:** Tauri v2 (Rust), `portable-pty`, `tauri-plugin-single-instance`, `tauri-plugin-window-state`, `tauri-plugin-dialog`, `tauri-plugin-notification`, `tauri-plugin-opener`, `tauri-plugin-store`, native system tray, least-privilege capabilities (no wildcard shell execution).
-- **Collaboration Backend:** Vendored [`a2a-hub/`](./a2a-hub) running offline on `127.0.0.1:4310` with added `freepi` and `kilo` peer presets.
-- **Previous OpenCode Snapshot:** Preserved on tag [`opencode-v2.6.7-backup`](https://github.com/AyanshShrivastava/stroke/releases/tag/opencode-v2.6.7-backup).
+### 6. Built-In GitHub Auto-Update Checker
+- Checks `AyanshShrivastava/stroke` Releases automatically on launch, matches your OS/architecture installer, shows live download progress, and launches the downloaded installer cleanly.
 
 ---
 
 ## Developing From Source
 
-Prerequisites: Node.js 20+, Rust (`rustup`), and platform Tauri dependencies ([Tauri v2 prerequisites](https://v2.tauri.app/start/prerequisites/)).
+Prerequisites: **Node.js 24 LTS** (minimum `22.15.0` for Freepi), Rust (`rustup`), and platform Tauri dependencies ([Tauri v2 prerequisites](https://v2.tauri.app/start/prerequisites/)).
 
 ```bash
 npm install
@@ -117,17 +111,18 @@ npx tsx --test src/lib/router.test.ts
 npm run build
 npm --prefix a2a-hub test
 cargo check --manifest-path src-tauri/Cargo.toml
+cargo test --manifest-path src-tauri/Cargo.toml --lib
 ```
 
 ### Re-bundling Skills or Icons
 
 ```bash
 npm run skills:bundle    # Re-index & secret-scan ~/.agents/skills -> ./skills/
-npm run icons:generate   # Regenerate src-tauri/icons/{32x32,128x128,128x128@2x,icon}.png, icon.icns, icon.ico
+npm run icons:generate   # Regenerate src-tauri/icons/*
 ```
 
 ---
 
 ## License
 
-MIT — see [LICENSE](./LICENSE). Bundled third-party skills retain their respective licenses; the four wrapped CLIs remain MIT/open-source upstream projects maintained by their respective teams (`freebuff`, `@opencode/cli`, `free-pi-cli`, `@kilocode/cli`).
+MIT — see [LICENSE](./LICENSE). Bundled third-party skills retain their respective licenses; the four wrapped CLIs remain MIT/open-source upstream projects (`freebuff`, `@opencode/cli`, `free-pi-cli`, `@kilocode/cli`).

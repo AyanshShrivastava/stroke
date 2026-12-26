@@ -4,6 +4,7 @@ import {
   classifyPromptComplexity,
   effectiveRoutingLabel,
   extractSkillMentions,
+  formatAgentBadge,
   parseKeyValueLines,
   validateMcpServerId,
   validateMcpUrl,
@@ -49,4 +50,11 @@ test("effectiveRoutingLabel reflects escalation state honestly", () => {
   assert.equal(effectiveRoutingLabel("auto", true), "A2A Team · 4 Agents");
   assert.equal(effectiveRoutingLabel("solo", false), "Solo · Freebuff");
   assert.equal(effectiveRoutingLabel("team", false), "Team Mode · Freebuff → A2A");
+});
+
+test("formatAgentBadge summarizes active agents and A2A state", () => {
+  assert.equal(formatAgentBadge(["freebuff"], false), "Freebuff");
+  assert.equal(formatAgentBadge(["freebuff", "opencode", "freepi", "kilo"], true), "4 AIs · A2A");
+  assert.equal(formatAgentBadge([], true), "4 AIs · A2A");
+  assert.equal(formatAgentBadge(["opencode", "kilo"], false), "2 AIs");
 });

@@ -1,22 +1,29 @@
 use crate::a2a_manager::A2AManager;
 use crate::pty_manager::PtyManager;
+use crate::workspace_store::SavedAttachment;
 use parking_lot::Mutex;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 use tauri::{AppHandle, Emitter};
+use tokio::sync::broadcast::error::RecvError;
+
+// Safety ceiling only — real completion tracks prompt return / explicit user cancel.
+const MAX_TURN_DURATION: Duration = Duration::from_secs(30 * 60);
+const POST_RESPONSE_IDLE_SECS: u64 = 12;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChatRouteResult {
     pub message_id: String,
-    pub mode: String, // "simple" | "team" | "auth_required"
+    pub mode: String, // "simple" | "team"
     pub escalated: bool,
     pub primary_agent: String,
     pub active_agents: Vec<String>,
-    pub reply_preview: String,
+    pub a2a_active: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -24,68 +31,156 @@ pub struct ChatRouteResult {
 pub struct ChatStreamEvent {
     pub message_id: String,
     pub agent_id: String,
+    pub active_agents: Vec<String>,
+    pub a2a_active: bool,
     pub text: String,
+    pub raw_activity: String,
     pub mode: String,
     pub escalated: bool,
     pub auth_required: bool,
+    pub cancelled: bool,
     pub done: bool,
 }
 
 pub struct Orchestrator {
     ansi_re: Regex,
+    spinner_re: Regex,
     busy: Arc<Mutex<bool>>,
+    cancel_flag: Arc<AtomicBool>,
+    active_primary_pty: Arc<Mutex<Option<String>>>,
 }
 
 impl Orchestrator {
     pub fn new() -> Self {
-        let ansi_re = Regex::new(r"\x1B(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~]|\][^\x07]*\x07)").unwrap();
+        let ansi_re = Regex::new(
+            r"\x1B(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~]|\][^\x07\x1B]*(?:\x07|\x1B\\))",
+        )
+        .unwrap();
+        let spinner_re = Regex::new(r"[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏⣾⣽⣻⢿⡿⣟⣯⣷]").unwrap();
         Self {
             ansi_re,
+            spinner_re,
             busy: Arc::new(Mutex::new(false)),
+            cancel_flag: Arc::new(AtomicBool::new(false)),
+            active_primary_pty: Arc::new(Mutex::new(None)),
         }
     }
 
-    #[allow(dead_code)]
-    pub fn strip_ansi(&self, s: &str) -> String {
-        self.ansi_re.replace_all(s, "").replace('\r', "")
-    }
-
-    /// Lightweight fallback heuristic for optional auto-badges/tests.
-    #[allow(dead_code)]
-    pub fn is_likely_complex(prompt: &str) -> bool {
-        let lower = prompt.to_lowercase();
-        if prompt.len() > 240 {
+    /// Deterministic complexity classifier owned by Stroke (no fragile marker scraping).
+    pub fn is_likely_complex(prompt: &str, attachments: &[SavedAttachment]) -> bool {
+        if !attachments.is_empty() {
             return true;
         }
-        let complex_markers = [
-            "build a", "create a", "implement", "refactor", "architecture", "multi-file",
-            "roblox", "blender", "unity", "godot", "unreal", "game", "vfx", "animation",
-            "rig", "system", "datastore", "combat", "inventory", "ui", "mcp", "debug",
-            "review", "optimize", "full stack", "pipeline",
+        let lower = prompt.to_lowercase();
+        if prompt.trim().len() > 220 {
+            return true;
+        }
+        let build_verbs = [
+            "build ", "create ", "implement", "refactor", "fix ", "debug", "architect",
+            "design ", "add a ", "make a ", "write a ", "audit", "optimize", "migrate",
         ];
-        complex_markers.iter().filter(|m| lower.contains(*m)).count() >= 2
+        let domain_nouns = [
+            "roblox", "blender", "unity", "godot", "unreal", "game", "vfx", "animation",
+            "rig", "system", "datastore", "combat", "inventory", "ui", "hud", "script",
+            "shader", "map", "level", "multi-file", "backend", "api", "mcp", "pipeline",
+            "repo", "project", "feature", "module", "boss", "enemy", "physics",
+        ];
+        let verb_hit = build_verbs.iter().any(|v| lower.contains(v));
+        let noun_hits = domain_nouns.iter().filter(|n| lower.contains(*n)).count();
+        (verb_hit && noun_hits >= 1) || noun_hits >= 2
     }
 
-    fn build_freebuff_prompt(user_prompt: &str, a2a_url: &str, routing_mode: &str) -> String {
-        if routing_mode == "team" {
-            return format!(
-                "[STROKE TEAM MODE]\nYou are peer `freebuff` collaborating with `opencode`, `freepi`, and `kilo` through A2A Hub ({a2a_url}).\n1. Call `hub_get_workspace_snapshot` and `a2a_register_peer` (`agent_id: \"freebuff\"`, `status: \"active\"`).\n2. Create/claim tasks on the A2A board, acquire locks before editing shared files, and broadcast coordination notes.\n3. Begin your response with `STROKE_TEAM:` followed by your plan.\n\nUser request:\n{user_prompt}"
-            );
+    pub fn cancel_active(&self, pty: &PtyManager) {
+        self.cancel_flag.store(true, Ordering::SeqCst);
+        if let Some(pty_id) = self.active_primary_pty.lock().clone() {
+            // Send Ctrl+C to interrupt the running CLI turn honestly
+            let _ = pty.write(&pty_id, "\x03");
         }
-        if routing_mode == "solo" {
-            return format!(
-                "Answer this directly in plain, concise text starting with `STROKE_SIMPLE:`.\n\nUser request:\n{user_prompt}"
-            );
-        }
-        // Auto (Freebuff-first routing -> conditional A2A escalation)
-        format!(
-            "[STROKE AUTO ROUTER]\nIf this is a simple question or quick single-step reply, answer normally starting with `STROKE_SIMPLE:` without starting A2A.\nIf this is a complex multi-file, game-development, architecture, or team task, start your reply with `STROKE_TEAM:`, create a task on A2A Hub ({a2a_url}/mcp/freebuff via your `a2a-hub` MCP tools), and collaborate with `opencode`, `freepi`, and `kilo`.\n\nUser request:\n{user_prompt}"
-        )
     }
 
-    fn build_peer_brief(agent_id: &str, role: &str, user_prompt: &str, a2a_url: &str) -> String {
+    fn format_attachments(attachments: &[SavedAttachment]) -> String {
+        if attachments.is_empty() {
+            return String::new();
+        }
+        let mut lines = vec!["\nAttached context:".to_string()];
+        for att in attachments {
+            lines.push(format!("- [{}] {} -> {}", att.kind, att.name, att.path));
+        }
+        lines.join("\n")
+    }
+
+    fn clean_chunk(ansi_re: &Regex, raw: &str) -> String {
+        let stripped = ansi_re.replace_all(raw, "");
+        stripped
+            .replace('\r', "\n")
+            .lines()
+            .map(|l| l.trim_end())
+            .filter(|l| !l.trim().is_empty())
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    fn extract_readable_response(cleaned: &str, prompt: &str, spinner_re: &Regex) -> String {
+        let prompt_head = prompt.trim().lines().next().unwrap_or("").trim();
+        let noise_prefixes = [
+            "╭", "╰", "│", "┌", "└", "─", "═", "┃", "▀", "▄", "█",
+            "Ask Freebuff", "Type a message", "Press Ctrl", "ctrl+c", "SHIFT+TAB",
+        ];
+        let lines: Vec<&str> = cleaned
+            .lines()
+            .map(|l| l.trim())
+            .filter(|l| {
+                if l.is_empty() {
+                    return false;
+                }
+                if !prompt_head.is_empty() && l.contains(prompt_head) && l.len() < prompt_head.len() + 30 {
+                    return false;
+                }
+                if spinner_re.is_match(l) && l.len() < 40 {
+                    return false;
+                }
+                if noise_prefixes.iter().any(|p| l.starts_with(p)) {
+                    return false;
+                }
+                // Filter pure box-drawing divider lines
+                if l.chars().all(|c| "─═━-_|+•· ".contains(c)) {
+                    return false;
+                }
+                true
+            })
+            .collect();
+
+        // Deduplicate consecutive repeated lines caused by TUI redraws
+        let mut dedup: Vec<&str> = Vec::new();
+        for l in lines {
+            if dedup.last().copied() != Some(l) {
+                dedup.push(l);
+            }
+        }
+        let joined = dedup.join("\n");
+        if joined.len() > 16000 {
+            let start = joined.len() - 16000;
+            // Ensure UTF-8 boundary
+            let safe_start = joined.char_indices().find(|(i, _)| *i >= start).map(|(i, _)| i).unwrap_or(0);
+            joined[safe_start..].to_string()
+        } else {
+            joined
+        }
+    }
+
+    fn looks_like_prompt_return(chunk: &str) -> bool {
+        let trimmed = chunk.trim();
+        trimmed == ">"
+            || trimmed == "❯"
+            || trimmed.ends_with("\n>")
+            || trimmed.ends_with("\n❯")
+            || trimmed.contains("Type a message")
+            || trimmed.contains("Ask Freebuff")
+    }
+
+    fn build_peer_brief(agent_id: &str, role: &str, user_prompt: &str, a2a_url: &str, att_block: &str) -> String {
         format!(
-            "[STROKE A2A COLLABORATION]\nYou are equal peer `{agent_id}` ({role}).\nConnect to A2A Hub at {a2a_url}/mcp/{agent_id} using your `a2a-hub` MCP tools:\n1. Call `hub_get_workspace_snapshot` and `a2a_register_peer` (`agent_id: \"{agent_id}\"`, `status: \"active\"`).\n2. Claim an open task or propose a subtask (`board_claim_task` / `board_create_task`) — never duplicate `freebuff`'s locked files (`lock_acquire` first).\n3. Collaborate via `a2a_send_message`, record shared decisions via `blackboard_record_decision`, and submit completed work for mutual peer review (`board_submit_for_review`).\n\nActive goal:\n{user_prompt}"
+            "Stroke A2A team task — you are peer `{agent_id}` ({role}).\nShared A2A Hub HTTP API: {a2a_url} (GET {a2a_url}/api/snapshot, POST {a2a_url}/api/messages, POST {a2a_url}/api/tasks).\nCoordinate cleanly with the other active peers and focus on your specialty without duplicating edits.\n\nGoal:\n{user_prompt}{att_block}"
         )
     }
 
@@ -102,25 +197,36 @@ impl Orchestrator {
         message_id: String,
         prompt: String,
         routing_mode: String,
+        attachments: Vec<SavedAttachment>,
     ) -> Result<ChatRouteResult, String> {
         {
             let mut b = self.busy.lock();
             if *b {
-                // Allow queueing without deadlocking UI by clearing only after current turn
-                return Err("An agent request is currently dispatching. Wait a moment or open a separate terminal window.".into());
+                return Err("An agent turn is already running. Click Stop first to send a new request.".into());
             }
             *b = true;
         }
+        self.cancel_flag.store(false, Ordering::SeqCst);
+
         let busy_guard = Arc::clone(&self.busy);
+        let cancel_flag = Arc::clone(&self.cancel_flag);
+        let active_pty_ref = Arc::clone(&self.active_primary_pty);
         let a2a_url = format!("http://127.0.0.1:{a2a_port}");
+        let att_block = Self::format_attachments(&attachments);
+
+        // Deterministic routing owned by Stroke (never relies on scraping special markers!)
+        let escalated = match routing_mode.as_str() {
+            "team" => true,
+            "solo" => false,
+            _ => Self::is_likely_complex(&prompt, &attachments),
+        };
 
         // Ensure Freebuff PTY is running in active workspace
         let fb_pty = match pty.find_running_agent("freebuff") {
             Some(existing) => existing,
             None => match pty.spawn_agent_pty(&app, "freebuff", &cwd, vec![], Some("Freebuff".into())) {
                 Ok(spawned) => {
-                    // Give interactive TUI a brief beat to render before writing
-                    tokio::time::sleep(Duration::from_millis(900)).await;
+                    tokio::time::sleep(Duration::from_millis(1000)).await;
                     spawned
                 }
                 Err(e) => {
@@ -129,48 +235,70 @@ impl Orchestrator {
                 }
             },
         };
+        *active_pty_ref.lock() = Some(fb_pty.id.clone());
 
-        let force_team = routing_mode == "team";
         let mut active_agents = vec!["freebuff".to_string()];
-        let escalated = force_team;
+        let mut a2a_active = false;
 
-        if force_team {
-            let _ = a2a.ensure_started(&app, app_data_dir, resource_dir, a2a_port).await;
-            let _ = a2a
-                .patch_json(
-                    a2a_port,
-                    "/api/charter",
-                    serde_json::json!({
-                        "goal": prompt,
-                        "targetWorkspace": cwd,
-                        "updatedBy": "stroke"
-                    }),
-                )
-                .await;
-            self.dispatch_peers(&app, &pty, &cwd, &prompt, &a2a_url, &mut active_agents).await;
+        if escalated {
+            if a2a.ensure_started(&app, app_data_dir, resource_dir, a2a_port).await.is_ok() {
+                a2a_active = true;
+                let _ = a2a
+                    .patch_json(
+                        a2a_port,
+                        "/api/charter",
+                        serde_json::json!({
+                            "goal": prompt,
+                            "targetWorkspace": cwd,
+                            "updatedBy": "stroke"
+                        }),
+                    )
+                    .await;
+                let _ = a2a
+                    .post_json(
+                        a2a_port,
+                        "/api/tasks",
+                        serde_json::json!({
+                            "title": prompt.chars().take(72).collect::<String>(),
+                            "description": format!("{prompt}{att_block}"),
+                            "priority": "high",
+                            "createdBy": "stroke"
+                        }),
+                    )
+                    .await;
+            }
+            for (aid, role) in [
+                ("opencode", "Multi-File Engineer & Reviewer"),
+                ("freepi", "Systems & Game-Logic Peer"),
+                ("kilo", "Architect & QA Verifier"),
+            ] {
+                let info = match pty.find_running_agent(aid) {
+                    Some(i) => Ok(i),
+                    None => pty.spawn_agent_pty(&app, aid, &cwd, vec![], None),
+                };
+                if let Ok(i) = info {
+                    tokio::time::sleep(Duration::from_millis(350)).await;
+                    let brief = Self::build_peer_brief(aid, role, &prompt, &a2a_url, &att_block);
+                    if pty.write(&i.id, &format!("{brief}\r")).is_ok() {
+                        active_agents.push(aid.to_string());
+                    }
+                }
+            }
         }
 
-        let baseline_tasks: u64 = if !escalated && a2a.health_check(a2a_port).await {
-            a2a.get_snapshot(a2a_port)
-                .await
-                .ok()
-                .and_then(|s| {
-                    let st = s.get("stats")?;
-                    Some(
-                        st.get("openTasks").and_then(|v| v.as_u64()).unwrap_or(0)
-                            + st.get("inProgressTasks").and_then(|v| v.as_u64()).unwrap_or(0),
-                    )
-                })
-                .unwrap_or(0)
+        // Subscribe BEFORE writing to Freebuff so we never miss early output
+        let mut rx = pty.subscribe();
+        let fb_prompt = if escalated {
+            format!(
+                "You are collaborating with {} via A2A Hub at {a2a_url}. Lead the plan, inspect files, and answer directly.\n\n{prompt}{att_block}",
+                active_agents.join(", ")
+            )
         } else {
-            0
+            format!("{prompt}{att_block}")
         };
 
-        // Subscribe BEFORE writing so we don't miss fast tokens
-        let mut rx = pty.subscribe();
-        let wrapped = Self::build_freebuff_prompt(&prompt, &a2a_url, &routing_mode);
-        let payload = format!("{wrapped}\r");
-        if let Err(e) = pty.write(&fb_pty.id, &payload) {
+        if let Err(e) = pty.write(&fb_pty.id, &format!("{fb_prompt}\r")) {
+            *active_pty_ref.lock() = None;
             *busy_guard.lock() = false;
             return Err(e);
         }
@@ -180,56 +308,74 @@ impl Orchestrator {
             ChatStreamEvent {
                 message_id: message_id.clone(),
                 agent_id: "freebuff".into(),
-                text: if escalated {
-                    "Team Mode active — coordinating Freebuff, OpenCode, Freepi, and Kilo via A2A Hub…".into()
+                active_agents: active_agents.clone(),
+                a2a_active,
+                text: String::new(),
+                raw_activity: if escalated {
+                    format!("Dispatched to {} with A2A Hub.", active_agents.join(", "))
                 } else {
-                    "Thinking via Freebuff…".into()
+                    "Sent to Freebuff.".into()
                 },
                 mode: if escalated { "team".into() } else { "simple".into() },
                 escalated,
                 auth_required: false,
+                cancelled: false,
                 done: false,
             },
         );
 
         let ansi_re = self.ansi_re.clone();
+        let spinner_re = self.spinner_re.clone();
         let fb_id = fb_pty.id.clone();
         let msg_id = message_id.clone();
         let app_clone = app.clone();
         let pty_clone = Arc::clone(&pty);
-        let a2a_clone = Arc::clone(&a2a);
-        let app_data_owned = app_data_dir.to_path_buf();
-        let res_dir_owned = resource_dir.to_path_buf();
         let prompt_owned = prompt.clone();
-        let cwd_owned = cwd.clone();
-        let rmode = routing_mode.clone();
+        let agents_owned = active_agents.clone();
 
-        // Watch Freebuff PTY stream briefly in background to detect auth prompt, clean reply, or A2A escalation
         tauri::async_runtime::spawn(async move {
-            let mut collected = String::new();
+            let mut raw_collected = String::new();
             let mut auth_required = false;
-            let mut did_escalate = escalated;
-            let mut team_agents = vec!["freebuff".to_string()];
-            let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
-            let mut quiet_ticks = 0u32;
+            let mut cancelled = false;
+            let mut saw_substantive_output = false;
+            let mut quiet_seconds = 0u64;
+            let mut last_spinner_at = tokio::time::Instant::now();
+            let hard_deadline = tokio::time::Instant::now() + MAX_TURN_DURATION;
 
             loop {
-                let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
-                if remaining.is_zero() {
+                if cancel_flag.load(Ordering::SeqCst) {
+                    cancelled = true;
                     break;
                 }
-                match tokio::time::timeout(Duration::from_millis(900).min(remaining), rx.recv()).await {
-                    Ok(Ok((id, _agent, chunk))) if id == fb_id => {
-                        quiet_ticks = 0;
-                        let clean = ansi_re.replace_all(&chunk, "").replace('\r', "");
-                        collected.push_str(&clean);
-                        let lower = collected.to_lowercase();
+                if tokio::time::Instant::now() >= hard_deadline {
+                    break;
+                }
+                // Check if Freebuff process exited
+                if pty_clone.find_running_agent("freebuff").map(|s| s.id) != Some(fb_id.clone())
+                    && saw_substantive_output
+                {
+                    break;
+                }
 
-                        if lower.contains("freebuff login")
-                            || lower.contains("sign in")
-                            || lower.contains("device code")
-                            || lower.contains("authenticate")
-                            || lower.contains("open browser to login")
+                match tokio::time::timeout(Duration::from_secs(1), rx.recv()).await {
+                    Ok(Ok((id, _agent, chunk))) if id == fb_id => {
+                        quiet_seconds = 0;
+                        let cleaned = Self::clean_chunk(&ansi_re, &chunk);
+                        if cleaned.is_empty() {
+                            continue;
+                        }
+                        if spinner_re.is_match(&cleaned) {
+                            last_spinner_at = tokio::time::Instant::now();
+                        }
+                        raw_collected.push('\n');
+                        raw_collected.push_str(&cleaned);
+
+                        let lower = raw_collected.to_lowercase();
+                        if !saw_substantive_output
+                            && (lower.contains("freebuff login")
+                                || lower.contains("device code")
+                                || lower.contains("sign in to continue")
+                                || lower.contains("open browser to login"))
                         {
                             auth_required = true;
                             let _ = app_clone.emit(
@@ -237,99 +383,63 @@ impl Orchestrator {
                                 ChatStreamEvent {
                                     message_id: msg_id.clone(),
                                     agent_id: "freebuff".into(),
-                                    text: "Freebuff needs one-time sign-in in its terminal window. Click **Open Freebuff Sign-In** below, complete login, then resend your request.".into(),
-                                    mode: "auth_required".into(),
-                                    escalated: false,
+                                    active_agents: agents_owned.clone(),
+                                    a2a_active,
+                                    text: "Freebuff needs one-time OAuth sign-in before it can reply. Click **Complete Freebuff Sign-In** below, finish login in the browser/window, and resend your prompt.".into(),
+                                    raw_activity: cleaned,
+                                    mode: if escalated { "team".into() } else { "simple".into() },
+                                    escalated,
                                     auth_required: true,
+                                    cancelled: false,
                                     done: true,
                                 },
                             );
                             break;
                         }
 
-                        let mut a2a_task_added = false;
-                        if !did_escalate && rmode == "auto" && quiet_ticks == 0 && collected.len() > 24 {
-                            if let Ok(snap) = a2a_clone.get_snapshot(a2a_port).await {
-                                if let Some(st) = snap.get("stats") {
-                                    let active_now = st.get("openTasks").and_then(|v| v.as_u64()).unwrap_or(0)
-                                        + st.get("inProgressTasks").and_then(|v| v.as_u64()).unwrap_or(0);
-                                    if active_now > baseline_tasks {
-                                        a2a_task_added = true;
-                                    }
-                                }
-                            }
+                        let readable = Self::extract_readable_response(&raw_collected, &prompt_owned, &spinner_re);
+                        if readable.len() > 24 {
+                            saw_substantive_output = true;
                         }
-
-                        if !did_escalate
-                            && rmode == "auto"
-                            && (a2a_task_added
-                                || collected.contains("STROKE_TEAM:")
-                                || collected.contains("board_create_task")
-                                || collected.contains("a2a-hub")
-                                || collected.contains("127.0.0.1:4310"))
-                        {
-                            did_escalate = true;
-                            let _ = a2a_clone.ensure_started(&app_clone, &app_data_owned, &res_dir_owned, a2a_port).await;
-                            let _ = a2a_clone
-                                .patch_json(
-                                    a2a_port,
-                                    "/api/charter",
-                                    serde_json::json!({
-                                        "goal": prompt_owned,
-                                        "targetWorkspace": cwd_owned,
-                                        "updatedBy": "freebuff"
-                                    }),
-                                )
-                                .await;
-                            for (aid, role) in [
-                                ("opencode", "Multi-File Engineer & Reviewer"),
-                                ("freepi", "Systems & Game-Logic Peer"),
-                                ("kilo", "Architect & QA Verifier"),
-                            ] {
-                                let info = match pty_clone.find_running_agent(aid) {
-                                    Some(i) => Ok(i),
-                                    None => pty_clone.spawn_agent_pty(&app_clone, aid, &cwd_owned, vec![], None),
-                                };
-                                if let Ok(i) = info {
-                                    tokio::time::sleep(Duration::from_millis(600)).await;
-                                    let brief = Self::build_peer_brief(aid, role, &prompt_owned, &a2a_url);
-                                    let _ = pty_clone.write(&i.id, &format!("{brief}\r"));
-                                    team_agents.push(aid.to_string());
-                                }
-                            }
-                        }
-
-                        let preview = if let Some(idx) = collected.find("STROKE_SIMPLE:") {
-                            collected[idx + "STROKE_SIMPLE:".len()..].trim().to_string()
-                        } else if let Some(idx) = collected.find("STROKE_TEAM:") {
-                            collected[idx + "STROKE_TEAM:".len()..].trim().to_string()
-                        } else if did_escalate {
-                            format!(
-                                "Escalated to A2A peer team ({}). Collaborating quietly in background — click **Swarm Board** to inspect tasks, locks, and peer messages.",
-                                team_agents.join(", ")
-                            )
-                        } else {
-                            "Freebuff is responding in its live session… Open the Terminal drawer if you want to watch the raw CLI output.".into()
-                        };
 
                         let _ = app_clone.emit(
                             "chat:stream",
                             ChatStreamEvent {
                                 message_id: msg_id.clone(),
                                 agent_id: "freebuff".into(),
-                                text: preview,
-                                mode: if did_escalate { "team".into() } else { "simple".into() },
-                                escalated: did_escalate,
+                                active_agents: agents_owned.clone(),
+                                a2a_active,
+                                text: readable,
+                                raw_activity: raw_collected.chars().rev().take(2400).collect::<String>().chars().rev().collect(),
+                                mode: if escalated { "team".into() } else { "simple".into() },
+                                escalated,
                                 auth_required: false,
+                                cancelled: false,
                                 done: false,
                             },
                         );
+
+                        // Turn ends cleanly when prompt returns AFTER substantive response & spinner stopped
+                        if saw_substantive_output
+                            && Self::looks_like_prompt_return(&cleaned)
+                            && last_spinner_at.elapsed() >= Duration::from_secs(3)
+                        {
+                            break;
+                        }
                     }
                     Ok(Ok(_)) => {}
-                    Ok(Err(_)) => break,
+                    Ok(Err(RecvError::Lagged(_))) => {
+                        // Never abort turn on broadcast lag — keep observing!
+                        continue;
+                    }
+                    Ok(Err(RecvError::Closed)) => break,
                     Err(_) => {
-                        quiet_ticks += 1;
-                        if quiet_ticks >= 4 && !collected.is_empty() {
+                        quiet_seconds += 1;
+                        // Only conclude on silence AFTER substantive output AND prolonged inactivity with no spinner
+                        if saw_substantive_output
+                            && quiet_seconds >= POST_RESPONSE_IDLE_SECS
+                            && last_spinner_at.elapsed() >= Duration::from_secs(POST_RESPONSE_IDLE_SECS)
+                        {
                             break;
                         }
                     }
@@ -337,17 +447,22 @@ impl Orchestrator {
             }
 
             if !auth_required {
-                let final_text = if let Some(idx) = collected.find("STROKE_SIMPLE:") {
-                    collected[idx + "STROKE_SIMPLE:".len()..].trim().chars().take(4000).collect()
-                } else if let Some(idx) = collected.find("STROKE_TEAM:") {
-                    collected[idx + "STROKE_TEAM:".len()..].trim().chars().take(4000).collect()
-                } else if did_escalate {
+                let readable = Self::extract_readable_response(&raw_collected, &prompt_owned, &spinner_re);
+                let final_text = if cancelled {
+                    if readable.is_empty() {
+                        "Stopped.".into()
+                    } else {
+                        format!("{readable}\n\n*(Stopped)*")
+                    }
+                } else if !readable.is_empty() {
+                    readable
+                } else if escalated {
                     format!(
-                        "Team collaboration launched across {}. Monitor progress in **Swarm Board** or pop out any agent's terminal window.",
-                        team_agents.join(", ")
+                        "Team collaboration started across {}. Check live progress in Swarm Board or expand Live activity.",
+                        agents_owned.join(", ")
                     )
                 } else {
-                    "Request delivered to Freebuff. Open the Terminal drawer (or pop out Freebuff) to view the full interactive TUI response and approve any prompts.".into()
+                    "Finished waiting on Freebuff without readable text output. Open Live Session if Freebuff is waiting for approval.".into()
                 };
 
                 let _ = app_clone.emit(
@@ -355,14 +470,20 @@ impl Orchestrator {
                     ChatStreamEvent {
                         message_id: msg_id,
                         agent_id: "freebuff".into(),
+                        active_agents: agents_owned,
+                        a2a_active,
                         text: final_text,
-                        mode: if did_escalate { "team".into() } else { "simple".into() },
-                        escalated: did_escalate,
+                        raw_activity: raw_collected.chars().rev().take(3200).collect::<String>().chars().rev().collect(),
+                        mode: if escalated { "team".into() } else { "simple".into() },
+                        escalated,
                         auth_required: false,
+                        cancelled,
                         done: true,
                     },
                 );
             }
+
+            *active_pty_ref.lock() = None;
             *busy_guard.lock() = false;
         });
 
@@ -372,39 +493,28 @@ impl Orchestrator {
             escalated,
             primary_agent: "freebuff".into(),
             active_agents,
-            reply_preview: if escalated {
-                "Team collaboration started on A2A Hub.".into()
-            } else {
-                "Dispatched to Freebuff.".into()
-            },
+            a2a_active,
         })
     }
+}
 
-    async fn dispatch_peers(
-        &self,
-        app: &AppHandle,
-        pty: &Arc<PtyManager>,
-        cwd: &str,
-        prompt: &str,
-        a2a_url: &str,
-        active_agents: &mut Vec<String>,
-    ) {
-        for (aid, role) in [
-            ("opencode", "Multi-File Engineer & Reviewer"),
-            ("freepi", "Systems & Game-Logic Peer"),
-            ("kilo", "Architect & QA Verifier"),
-        ] {
-            let info = match pty.find_running_agent(aid) {
-                Some(i) => Ok(i),
-                None => pty.spawn_agent_pty(app, aid, cwd, vec![], None),
-            };
-            if let Ok(i) = info {
-                tokio::time::sleep(Duration::from_millis(500)).await;
-                let brief = Self::build_peer_brief(aid, role, prompt, a2a_url);
-                if pty.write(&i.id, &format!("{brief}\r")).is_ok() {
-                    active_agents.push(aid.to_string());
-                }
-            }
-        }
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn complexity_classifier_routes_simple_vs_complex_deterministically() {
+        assert!(!Orchestrator::is_likely_complex("What is a closure in Lua?", &[]));
+        assert!(Orchestrator::is_likely_complex("Build a Roblox combat system with VFX", &[]));
+        assert!(Orchestrator::is_likely_complex(
+            "Look at this",
+            &[SavedAttachment {
+                id: "1".into(),
+                kind: "screen".into(),
+                name: "screen.png".into(),
+                path: "/tmp/screen.png".into(),
+                preview_data_url: None,
+            }]
+        ));
     }
 }

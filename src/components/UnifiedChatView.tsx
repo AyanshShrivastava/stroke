@@ -1,29 +1,35 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import {
   ArrowUp,
   Blocks,
-  Box,
+  Camera,
   Check,
+  ChevronDown,
+  ChevronRight,
   Copy,
   ExternalLink,
-  Gamepad2,
-  Loader2,
-  Network,
-  ShieldCheck,
-  Sparkles,
-  TerminalSquare,
-  Users,
-  Wand2,
+  FileText,
+  Folder,
+  Image as ImageIcon,
+  MonitorUp,
+  Plus,
+  Square,
+  X,
 } from "lucide-react";
+import { formatAgentBadge } from "../lib/router";
+import { isTauriRuntime, strokeApi } from "../lib/tauri";
 import type {
   A2ASnapshot,
   ChatMessage,
   RoutingMode,
+  SavedAttachment,
   SkillSummary,
 } from "../types/stroke";
-import { effectiveRoutingLabel } from "../lib/router";
 
 interface UnifiedChatViewProps {
+  chatTitle: string;
+  projectName: string | null;
   messages: ChatMessage[];
   skills: SkillSummary[];
   a2aSnapshot: A2ASnapshot | null;
@@ -31,42 +37,28 @@ interface UnifiedChatViewProps {
   prefillText: string | null;
   onClearPrefill: () => void;
   onChangeRoutingMode: (mode: RoutingMode) => void;
-  onSend: (prompt: string) => Promise<void>;
+  onSend: (prompt: string, attachments: SavedAttachment[]) => Promise<void>;
+  onCancel: () => Promise<void>;
   onOpenSwarm: () => void;
   onOpenFreebuffTerminal: () => void;
-  onOpenSkills: () => void;
   sending: boolean;
   error: string | null;
 }
 
-const STARTER_CARDS = [
-  {
-    icon: Gamepad2,
-    title: "Roblox Combat System",
-    prompt:
-      "Build a Roblox R15 sword combat system with hitbox validation, server-authoritative remotes, hit-stop VFX, and animation hooks.",
-  },
-  {
-    icon: Box,
-    title: "Blender Game Asset",
-    prompt:
-      "Create a stylized low-poly sci-fi sword asset pipeline in Blender with clean UVs, LODs, UCX collision proxy, and Roblox export settings.",
-  },
-  {
-    icon: Wand2,
-    title: "Game UI & HUD Kit",
-    prompt:
-      "Design a sleek game inventory and shop HUD with mobile touch targets, clear rarity hierarchy, and responsive animations.",
-  },
-  {
-    icon: ShieldCheck,
-    title: "Security & Perf Audit",
-    prompt:
-      "Audit my game's RemoteEvents, DataStore session locking, and frame-rate hotspots for exploit and lag issues.",
-  },
+const QUICK_PROMPTS = [
+  "Build a Roblox R15 combat system",
+  "Create a Blender low-poly sword pipeline",
+  "Design a clean game inventory HUD",
+  "Audit remotes & DataStore security",
 ];
 
+function fileNameFromPath(p: string): string {
+  return p.split(/[/\\]/).filter(Boolean).pop() || p;
+}
+
 export default function UnifiedChatView({
+  chatTitle,
+  projectName,
   messages,
   skills,
   a2aSnapshot,
@@ -75,17 +67,27 @@ export default function UnifiedChatView({
   onClearPrefill,
   onChangeRoutingMode,
   onSend,
+  onCancel,
   onOpenSwarm,
   onOpenFreebuffTerminal,
-  onOpenSkills,
   sending,
   error,
 }: UnifiedChatViewProps) {
   const [input, setInput] = useState("");
+  const [attachments, setAttachments] = useState<SavedAttachment[]>([]);
+  const [plusOpen, setPlusOpen] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [expandedActivity, setExpandedActivity] = useState<Record<string, boolean>>({});
   const [dismissedMention, setDismissedMention] = useState(false);
+  const [screenActive, setScreenActive] = useState(false);
+  const [attachError, setAttachError] = useState<string | null>(null);
+
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
+  const imageInputRef = useRef<HTMLInputElement | null>(null);
+  const plusMenuRef = useRef<HTMLDivElement | null>(null);
+  const screenStreamRef = useRef<MediaStream | null>(null);
+  const screenVideoRef = useRef<HTMLVideoElement | null>(null);
 
   useEffect(() => {
     if (prefillText) {
@@ -98,6 +100,31 @@ export default function UnifiedChatView({
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
   }, [messages]);
+
+  useEffect(() => {
+    const onOutside = (e: MouseEvent) => {
+      if (plusMenuRef.current && !plusMenuRef.current.contains(e.target as Node)) {
+        setPlusOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setPlusOpen(false);
+    };
+    window.addEventListener("mousedown", onOutside);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("mousedown", onOutside);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (screenStreamRef.current) {
+        screenStreamRef.current.getTracks().forEach((t) => t.stop());
+      }
+    };
+  }, []);
 
   const mentionQuery = useMemo(() => {
     if (dismissedMention) return null;
@@ -122,12 +149,158 @@ export default function UnifiedChatView({
     textareaRef.current?.focus();
   };
 
+  const stopScreenShare = () => {
+    if (screenStreamRef.current) {
+      screenStreamRef.current.getTracks().forEach((t) => t.stop());
+      screenStreamRef.current = null;
+    }
+    if (screenVideoRef.current) {
+      screenVideoRef.current.srcObject = null;
+    }
+    setScreenActive(false);
+  };
+
+  const captureScreenFrame = async (label = "Screen snapshot") => {
+    const video = screenVideoRef.current;
+    if (!video || video.videoWidth === 0 || video.videoHeight === 0) return;
+    const canvas = document.createElement("canvas");
+    // Cap width at 1600px so PNG stays compact and fast to attach
+    const scale = Math.min(1, 1600 / video.videoWidth);
+    canvas.width = Math.round(video.videoWidth * scale);
+    canvas.height = Math.round(video.videoHeight * scale);
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+    const dataUrl = canvas.toDataURL("image/png");
+    try {
+      const saved = isTauriRuntime()
+        ? await strokeApi.attachImagePng(dataUrl, label)
+        : {
+            id: `screen-${Date.now()}`,
+            kind: "screen" as const,
+            name: label,
+            path: "screen-snapshot.png",
+            previewDataUrl: dataUrl,
+          };
+      setAttachments((prev) => [...prev, saved]);
+      setAttachError(null);
+    } catch (err) {
+      setAttachError(String(err));
+    }
+  };
+
+  const handleStartScreenShare = async () => {
+    setPlusOpen(false);
+    setAttachError(null);
+    if (!navigator.mediaDevices?.getDisplayMedia) {
+      setAttachError("Screen sharing is not supported in this webview environment.");
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getDisplayMedia({
+        video: true,
+        audio: false,
+      });
+      screenStreamRef.current = stream;
+      setScreenActive(true);
+      const track = stream.getVideoTracks()[0];
+      if (track) {
+        track.addEventListener("ended", () => stopScreenShare());
+      }
+      if (screenVideoRef.current) {
+        screenVideoRef.current.srcObject = stream;
+        await screenVideoRef.current.play();
+        // Give the decoder a brief frame tick then grab an immediate snapshot
+        window.setTimeout(() => void captureScreenFrame("Screen share frame"), 220);
+      }
+    } catch (err) {
+      const msg = String(err);
+      if (!msg.toLowerCase().includes("abort") && !msg.toLowerCase().includes("cancel")) {
+        setAttachError(`Screen share cancelled or blocked: ${msg}`);
+      }
+    }
+  };
+
+  const handleAddFiles = async () => {
+    setPlusOpen(false);
+    setAttachError(null);
+    if (!isTauriRuntime()) return;
+    try {
+      const picked = await openDialog({ multiple: true, directory: false, title: "Add Files" });
+      const paths = Array.isArray(picked) ? picked : typeof picked === "string" ? [picked] : [];
+      if (paths.length === 0) return;
+      setAttachments((prev) => [
+        ...prev,
+        ...paths.map((p) => ({
+          id: `file-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          kind: "file" as const,
+          name: fileNameFromPath(p),
+          path: p,
+        })),
+      ]);
+    } catch (err) {
+      setAttachError(String(err));
+    }
+  };
+
+  const handleAddFolder = async () => {
+    setPlusOpen(false);
+    setAttachError(null);
+    if (!isTauriRuntime()) return;
+    try {
+      const picked = await openDialog({ multiple: false, directory: true, title: "Add Folder" });
+      if (typeof picked !== "string" || !picked) return;
+      setAttachments((prev) => [
+        ...prev,
+        {
+          id: `folder-${Date.now()}`,
+          kind: "folder",
+          name: fileNameFromPath(picked),
+          path: picked,
+        },
+      ]);
+    } catch (err) {
+      setAttachError(String(err));
+    }
+  };
+
+  const handleImagesPicked = async (files: FileList | null) => {
+    if (!files || files.length === 0) return;
+    setAttachError(null);
+    for (const file of Array.from(files)) {
+      try {
+        const dataUrl = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result));
+          reader.onerror = () => reject(new Error("Could not read image"));
+          reader.readAsDataURL(file);
+        });
+        const saved = isTauriRuntime()
+          ? await strokeApi.attachImagePng(dataUrl, file.name)
+          : {
+              id: `img-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+              kind: "image" as const,
+              name: file.name,
+              path: file.name,
+              previewDataUrl: dataUrl,
+            };
+        setAttachments((prev) => [...prev, saved]);
+      } catch (err) {
+        setAttachError(String(err));
+      }
+    }
+    if (imageInputRef.current) imageInputRef.current.value = "";
+  };
+
   const handleSubmit = async (raw?: string) => {
     const text = (raw ?? input).trim();
-    if (!text || sending) return;
+    if ((!text && attachments.length === 0) || sending) return;
+    const toSend = [...attachments];
     setInput("");
+    setAttachments([]);
     setDismissedMention(false);
-    await onSend(text);
+    setPlusOpen(false);
+    await onSend(text || "Analyze the attached files/screen.", toSend);
   };
 
   const copyMessage = async (id: string, text: string) => {
@@ -136,25 +309,279 @@ export default function UnifiedChatView({
       setCopiedId(id);
       setTimeout(() => setCopiedId((cur) => (cur === id ? null : cur)), 1400);
     } catch {
-      // Clipboard unavailable in restricted contexts
+      // Clipboard unavailable
     }
   };
 
   const activeTeamTasks = a2aSnapshot
-    ? a2aSnapshot.stats.inProgressTasks + a2aSnapshot.stats.openTasks + a2aSnapshot.stats.needsReviewTasks
+    ? a2aSnapshot.stats.inProgressTasks +
+      a2aSnapshot.stats.openTasks +
+      a2aSnapshot.stats.needsReviewTasks
     : 0;
+
+  const isEmpty = messages.length === 0;
+
+  const composerElement = (
+    <div className={`w-full ${isEmpty ? "max-w-[680px]" : "max-w-3xl"} mx-auto`}>
+      {(error || attachError) && (
+        <div
+          role="alert"
+          className="mb-2.5 flex items-center justify-between gap-2 rounded-xl border border-red-500/30 bg-red-500/10 px-3.5 py-2 text-xs text-red-700 dark:text-red-300"
+        >
+          <span className="truncate">{error || attachError}</span>
+          {attachError && (
+            <button
+              type="button"
+              onClick={() => setAttachError(null)}
+              className="shrink-0 opacity-80 hover:opacity-100 cursor-pointer"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* Active Screen-Share Control Bar */}
+      {screenActive && (
+        <div className="mb-2 flex items-center justify-between gap-3 rounded-xl border border-indigo-500/30 bg-indigo-500/10 px-3 py-1.5 text-xs">
+          <div className="flex items-center gap-2 text-indigo-700 dark:text-indigo-200">
+            <span className="h-2 w-2 rounded-full bg-red-500 animate-pulse" />
+            <span className="font-medium">Screen share active</span>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => void captureScreenFrame("Screen frame")}
+              className="inline-flex h-6 items-center gap-1 rounded-md border border-indigo-500/30 bg-white/70 px-2 text-[11px] font-medium text-indigo-900 hover:bg-white dark:bg-white/10 dark:text-white cursor-pointer"
+            >
+              <Camera className="h-3 w-3" />
+              <span>Capture Frame</span>
+            </button>
+            <button
+              type="button"
+              onClick={stopScreenShare}
+              className="inline-flex h-6 items-center rounded-md px-2 text-[11px] font-medium text-red-600 hover:bg-red-500/10 dark:text-red-300 cursor-pointer"
+            >
+              Stop
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* @skill Autocomplete Popover */}
+      {matchingSkills.length > 0 && (
+        <div
+          role="listbox"
+          aria-label="Matching skills"
+          className="mb-2 overflow-hidden rounded-xl border border-[var(--stroke-border)] bg-white p-1 shadow-xl dark:bg-[#141418]"
+        >
+          {matchingSkills.map((s) => (
+            <button
+              key={s.id}
+              type="button"
+              onClick={() => insertSkillMention(s.id)}
+              className="flex w-full items-center justify-between gap-3 rounded-lg px-2.5 py-2 text-left text-xs hover:bg-zinc-100 dark:hover:bg-white/[0.06] cursor-pointer"
+            >
+              <span className="flex min-w-0 items-center gap-2">
+                <Blocks className="h-3.5 w-3.5 shrink-0 text-indigo-400" />
+                <span className="truncate font-mono font-medium text-zinc-900 dark:text-zinc-100">
+                  @{s.id}
+                </span>
+              </span>
+              <span className="shrink-0 rounded bg-zinc-100 px-1.5 py-0.5 text-[10px] text-zinc-600 dark:bg-zinc-800 dark:text-zinc-400">
+                {s.category}
+              </span>
+            </button>
+          ))}
+        </div>
+      )}
+
+      {/* Pill / Rounded Composer Shell */}
+      <div className="stroke-composer-shell relative px-3 py-2.5">
+        {/* Attachment Preview Chips */}
+        {attachments.length > 0 && (
+          <div className="mb-2 flex flex-wrap gap-1.5 px-1">
+            {attachments.map((att) => (
+              <span
+                key={att.id}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--stroke-border)] bg-zinc-100/80 px-2 py-1 text-[11px] dark:bg-white/[0.055]"
+              >
+                {att.previewDataUrl ? (
+                  <img
+                    src={att.previewDataUrl}
+                    alt={att.name}
+                    className="h-4 w-4 rounded object-cover"
+                  />
+                ) : att.kind === "folder" ? (
+                  <Folder className="h-3 w-3 text-[var(--stroke-ink-muted)]" />
+                ) : (
+                  <FileText className="h-3 w-3 text-[var(--stroke-ink-muted)]" />
+                )}
+                <span className="max-w-[140px] truncate">{att.name}</span>
+                <button
+                  type="button"
+                  onClick={() => setAttachments((prev) => prev.filter((x) => x.id !== att.id))}
+                  aria-label={`Remove ${att.name}`}
+                  className="text-[var(--stroke-ink-muted)] hover:text-zinc-950 dark:hover:text-white cursor-pointer"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              </span>
+            ))}
+          </div>
+        )}
+
+        <div className="flex items-end gap-2">
+          {/* + Attachment & Screen-Share Button */}
+          <div ref={plusMenuRef} className="relative shrink-0 pb-0.5">
+            <button
+              type="button"
+              onClick={() => setPlusOpen((v) => !v)}
+              aria-label="Add files, images, or share screen"
+              aria-expanded={plusOpen}
+              className="inline-flex h-8 w-8 items-center justify-center rounded-full text-[var(--stroke-ink-muted)] hover:bg-zinc-100 hover:text-zinc-950 dark:hover:bg-white/[0.08] dark:hover:text-white cursor-pointer"
+            >
+              <Plus className="h-4 w-4" />
+            </button>
+
+            {plusOpen && (
+              <div
+                role="menu"
+                className="absolute bottom-10 left-0 z-30 w-52 overflow-hidden rounded-xl border border-[var(--stroke-border)] bg-white p-1.5 shadow-2xl dark:bg-[#16161b]"
+              >
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => void handleAddFiles()}
+                  className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-zinc-800 hover:bg-zinc-100 dark:text-zinc-200 dark:hover:bg-white/[0.07] cursor-pointer"
+                >
+                  <FileText className="h-3.5 w-3.5 text-[var(--stroke-ink-muted)]" />
+                  <span>Add files</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => void handleAddFolder()}
+                  className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-zinc-800 hover:bg-zinc-100 dark:text-zinc-200 dark:hover:bg-white/[0.07] cursor-pointer"
+                >
+                  <Folder className="h-3.5 w-3.5 text-[var(--stroke-ink-muted)]" />
+                  <span>Add folder</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setPlusOpen(false);
+                    imageInputRef.current?.click();
+                  }}
+                  className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-zinc-800 hover:bg-zinc-100 dark:text-zinc-200 dark:hover:bg-white/[0.07] cursor-pointer"
+                >
+                  <ImageIcon className="h-3.5 w-3.5 text-[var(--stroke-ink-muted)]" />
+                  <span>Add images</span>
+                </button>
+                <div className="my-1 border-t border-[var(--stroke-border)]" />
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => void handleStartScreenShare()}
+                  className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-zinc-800 hover:bg-zinc-100 dark:text-zinc-200 dark:hover:bg-white/[0.07] cursor-pointer"
+                >
+                  <MonitorUp className="h-3.5 w-3.5 text-indigo-400" />
+                  <span>Share screen / tab</span>
+                </button>
+              </div>
+            )}
+          </div>
+
+          <textarea
+            ref={textareaRef}
+            rows={1}
+            value={input}
+            onChange={(e) => {
+              setInput(e.target.value);
+              setDismissedMention(false);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") {
+                setDismissedMention(true);
+                setPlusOpen(false);
+                return;
+              }
+              if (e.key === "Enter" && !e.shiftKey) {
+                e.preventDefault();
+                void handleSubmit();
+              }
+            }}
+            placeholder={isEmpty ? "Ask Stroke anything…" : "Reply… (@ for skills)"}
+            aria-label="Prompt composer"
+            className="max-h-40 min-h-[36px] flex-1 resize-none bg-transparent py-1.5 text-sm leading-relaxed text-zinc-950 placeholder:text-[var(--stroke-ink-muted)] focus:outline-none dark:text-zinc-100"
+          />
+
+          {/* Compact Routing Mode Select */}
+          <select
+            aria-label="Agent routing mode"
+            value={routingMode}
+            onChange={(e) => onChangeRoutingMode(e.target.value as RoutingMode)}
+            className="h-8 shrink-0 rounded-lg bg-transparent px-1.5 text-[11.5px] font-medium text-[var(--stroke-ink-muted)] hover:bg-zinc-100 hover:text-zinc-950 dark:hover:bg-white/[0.06] dark:hover:text-zinc-100 cursor-pointer focus:outline-none"
+          >
+            <option value="auto">Auto</option>
+            <option value="solo">Solo</option>
+            <option value="team">Team</option>
+          </select>
+
+          {/* Send or Stop */}
+          {sending ? (
+            <button
+              type="button"
+              onClick={() => void onCancel()}
+              aria-label="Stop generation"
+              title="Stop"
+              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-zinc-900 text-white hover:bg-zinc-700 dark:bg-white dark:text-zinc-950 dark:hover:bg-zinc-200 cursor-pointer"
+            >
+              <Square className="h-3 w-3 fill-current" />
+            </button>
+          ) : (
+            <button
+              type="button"
+              disabled={!input.trim() && attachments.length === 0}
+              onClick={() => void handleSubmit()}
+              aria-label="Send message"
+              className="stroke-primary-gradient inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full disabled:opacity-30 cursor-pointer"
+            >
+              <ArrowUp className="h-4 w-4" />
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Hidden inputs for image selection & live screen-share frame capture */}
+      <input
+        ref={imageInputRef}
+        type="file"
+        accept="image/*"
+        multiple
+        className="hidden"
+        onChange={(e) => void handleImagesPicked(e.target.files)}
+      />
+      <video ref={screenVideoRef} muted playsInline className="hidden" />
+    </div>
+  );
 
   return (
     <div className="stroke-hero-aurora stroke-grain relative flex h-full flex-col overflow-hidden">
-      {/* Subtle Top Bar */}
-      <header className="relative z-10 flex h-14 shrink-0 items-center justify-between border-b border-[var(--stroke-border)] px-5">
-        <div className="flex items-center gap-2.5">
-          <span className="font-display text-sm font-semibold text-zinc-950 dark:text-white">
-            Studio
-          </span>
-          <span className="rounded-full border border-[var(--stroke-border)] bg-white/70 px-2.5 py-0.5 text-[11px] font-medium text-[var(--stroke-ink-muted)] dark:bg-white/[0.04]">
-            {effectiveRoutingLabel(routingMode)}
-          </span>
+      {/* Ultra-Minimal Top Bar */}
+      <header className="relative z-10 flex h-12 shrink-0 items-center justify-between px-5">
+        <div className="flex min-w-0 items-center gap-2 text-[13px]">
+          {!isEmpty && (
+            <span className="truncate font-medium text-zinc-900 dark:text-zinc-100">
+              {chatTitle}
+            </span>
+          )}
+          {projectName && (
+            <span className="shrink-0 rounded-md bg-zinc-200/60 px-1.5 py-0.5 text-[10.5px] font-medium text-[var(--stroke-ink-muted)] dark:bg-white/[0.06]">
+              {projectName}
+            </span>
+          )}
         </div>
 
         <div className="flex items-center gap-2">
@@ -162,271 +589,162 @@ export default function UnifiedChatView({
             <button
               type="button"
               onClick={onOpenSwarm}
-              className="inline-flex h-7 items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300 cursor-pointer"
+              className="inline-flex h-6 items-center gap-1.5 rounded-full border border-emerald-500/25 bg-emerald-500/10 px-2.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300 cursor-pointer"
             >
               <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
-              <span>Team working · {activeTeamTasks} tasks</span>
+              <span>A2A · {activeTeamTasks}</span>
             </button>
           )}
-          <button
-            type="button"
-            onClick={onOpenFreebuffTerminal}
-            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--stroke-border)] px-2.5 text-xs font-medium text-zinc-700 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-white/[0.05] cursor-pointer"
-          >
-            <TerminalSquare className="h-3.5 w-3.5" />
-            <span>Live Session</span>
-          </button>
         </div>
       </header>
 
-      {/* Messages or Hero Empty State */}
-      <div className="stroke-scrollbar relative z-10 flex-1 overflow-y-auto px-6 py-8">
-        {messages.length === 0 ? (
-          <div className="mx-auto flex max-w-2xl flex-col items-center pt-10 text-center">
-            <div className="inline-flex items-center gap-2 rounded-full border border-[var(--stroke-border)] bg-white/80 px-3 py-1 text-[11px] font-medium text-[var(--stroke-ink-muted)] dark:bg-white/[0.04]">
-              <Sparkles className="h-3 w-3 text-indigo-400" />
-              <span>4 agents ready · {skills.length} game-dev skills loaded</span>
-            </div>
-
-            <h1 className="mt-5 font-display text-4xl font-semibold tracking-tight text-zinc-950 dark:text-white sm:text-[44px] sm:leading-[1.08]">
-              Build your next game{" "}
-              <span className="stroke-gradient-text">with four agents.</span>
-            </h1>
-
-            <p className="mt-3 max-w-lg text-sm leading-relaxed text-[var(--stroke-ink-muted)]">
-              Ask anything simply — Freebuff answers right away. Give it a real build, and Stroke quietly spins up your
-              A2A team across OpenCode, Freepi, and Kilo.
-            </p>
-
-            <div className="mt-8 grid w-full grid-cols-1 gap-2.5 sm:grid-cols-2 text-left">
-              {STARTER_CARDS.map((card) => {
-                const Icon = card.icon;
-                return (
-                  <button
-                    key={card.title}
-                    type="button"
-                    onClick={() => void handleSubmit(card.prompt)}
-                    className="stroke-surface-card group flex items-start gap-3 rounded-xl p-3.5 text-left hover:scale-[1.01] cursor-pointer"
-                  >
-                    <span className="mt-0.5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-zinc-100 text-zinc-800 dark:bg-white/[0.06] dark:text-zinc-200">
-                      <Icon className="h-4 w-4" aria-hidden="true" />
-                    </span>
-                    <span className="min-w-0">
-                      <span className="block text-[13px] font-semibold text-zinc-950 dark:text-white">
-                        {card.title}
-                      </span>
-                      <span className="mt-0.5 line-clamp-2 block text-[11px] leading-relaxed text-[var(--stroke-ink-muted)]">
-                        {card.prompt}
-                      </span>
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        ) : (
-          <div className="mx-auto max-w-3xl space-y-5">
-            {messages.map((msg) => (
-              <div
-                key={msg.id}
-                className={`group flex ${msg.role === "user" ? "justify-end" : "justify-start"}`}
-              >
-                <div
-                  className={`relative max-w-[85%] rounded-2xl px-4 py-3 text-sm leading-relaxed ${
-                    msg.role === "user"
-                      ? "bg-zinc-900 text-white dark:bg-white/10 dark:text-zinc-100"
-                      : "stroke-surface-card text-zinc-900 dark:text-zinc-100"
-                  }`}
-                >
-                  {msg.role === "assistant" && (
-                    <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-semibold text-zinc-950 dark:text-white">
-                          {msg.escalated ? "Stroke Team" : "Freebuff"}
-                        </span>
-                        {msg.escalated && (
-                          <button
-                            type="button"
-                            onClick={onOpenSwarm}
-                            className="inline-flex items-center gap-1 rounded-full bg-indigo-500/12 px-2 py-0.5 text-[10px] font-medium text-indigo-600 hover:bg-indigo-500/20 dark:text-indigo-300 cursor-pointer"
-                          >
-                            <Network className="h-3 w-3" />
-                            <span>Swarm active · Open Board</span>
-                          </button>
-                        )}
-                        {msg.pending && (
-                          <span className="stroke-shimmer-text text-[11px]">working…</span>
-                        )}
-                      </div>
-                      {!msg.pending && (
-                        <button
-                          type="button"
-                          onClick={() => void copyMessage(msg.id, msg.text)}
-                          aria-label="Copy message"
-                          className="rounded p-1 text-[var(--stroke-ink-muted)] opacity-0 group-hover:opacity-100 hover:bg-zinc-100 dark:hover:bg-white/[0.08] cursor-pointer"
-                        >
-                          {copiedId === msg.id ? (
-                            <Check className="h-3 w-3 text-emerald-500" />
-                          ) : (
-                            <Copy className="h-3 w-3" />
-                          )}
-                        </button>
-                      )}
-                    </div>
-                  )}
-
-                  <div className="whitespace-pre-wrap break-words">{msg.text}</div>
-
-                  {msg.authRequired && (
-                    <div className="mt-3 flex flex-wrap items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={onOpenFreebuffTerminal}
-                        className="stroke-primary-gradient inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-semibold cursor-pointer"
-                      >
-                        <ExternalLink className="h-3.5 w-3.5" />
-                        <span>Open Freebuff Sign-In</span>
-                      </button>
-                    </div>
-                  )}
-
-                  {msg.skillsMentioned && msg.skillsMentioned.length > 0 && (
-                    <div className="mt-2 flex flex-wrap gap-1.5">
-                      {msg.skillsMentioned.map((s) => (
-                        <span
-                          key={s}
-                          className="rounded-md bg-white/15 px-1.5 py-0.5 font-mono text-[10px]"
-                        >
-                          @{s}
-                        </span>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              </div>
-            ))}
-            <div ref={bottomRef} />
-          </div>
-        )}
-      </div>
-
-      {/* Floating Mist Composer */}
-      <div className="relative z-20 shrink-0 px-6 pb-5 pt-2">
-        <div className="mx-auto max-w-3xl">
-          {error && (
-            <div
-              role="alert"
-              className="mb-2 rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-700 dark:text-red-300"
-            >
-              {error}
-            </div>
-          )}
-
-          {/* @skill Autocomplete Popover */}
-          {matchingSkills.length > 0 && (
-            <div
-              role="listbox"
-              aria-label="Matching skills"
-              className="mb-2 overflow-hidden rounded-xl border border-[var(--stroke-border)] bg-white p-1 shadow-xl dark:bg-[#141418]"
-            >
-              {matchingSkills.map((s) => (
-                <button
-                  key={s.id}
-                  type="button"
-                  onClick={() => insertSkillMention(s.id)}
-                  className="flex w-full items-center justify-between gap-3 rounded-lg px-2.5 py-2 text-left text-xs hover:bg-zinc-100 dark:hover:bg-white/[0.06] cursor-pointer"
-                >
-                  <span className="flex items-center gap-2 min-w-0">
-                    <Blocks className="h-3.5 w-3.5 shrink-0 text-indigo-400" />
-                    <span className="font-mono font-medium truncate text-zinc-900 dark:text-zinc-100">
-                      @{s.id}
-                    </span>
-                  </span>
-                  <span className="shrink-0 rounded bg-zinc-100 px-1.5 py-0.5 text-[10px] text-zinc-600 dark:bg-zinc-800 dark:text-zinc-400">
-                    {s.category}
-                  </span>
-                </button>
-              ))}
-            </div>
-          )}
-
-          <div className="stroke-composer-shell p-3">
-            <textarea
-              ref={textareaRef}
-              rows={2}
-              value={input}
-              onChange={(e) => {
-                setInput(e.target.value);
-                setDismissedMention(false);
-              }}
-              onKeyDown={(e) => {
-                if (e.key === "Escape") {
-                  setDismissedMention(true);
-                  return;
-                }
-                if (e.key === "Enter" && !e.shiftKey) {
-                  e.preventDefault();
-                  void handleSubmit();
-                }
-              }}
-              placeholder="Ask a question or describe a game feature to build… (type @ for skills)"
-              aria-label="Prompt composer"
-              className="w-full resize-none bg-transparent px-1.5 py-1 text-sm text-zinc-950 placeholder:text-[var(--stroke-ink-muted)] focus:outline-none dark:text-zinc-100"
-            />
-            <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--stroke-border)] pt-2.5">
-              <div className="flex items-center gap-1">
-                {(
-                  [
-                    { id: "auto", label: "Auto", icon: Sparkles },
-                    { id: "solo", label: "Solo", icon: TerminalSquare },
-                    { id: "team", label: "Team (A2A)", icon: Users },
-                  ] as const
-                ).map((m) => {
-                  const Icon = m.icon;
-                  const active = routingMode === m.id;
-                  return (
-                    <button
-                      key={m.id}
-                      type="button"
-                      onClick={() => onChangeRoutingMode(m.id)}
-                      className={`inline-flex h-7 items-center gap-1.5 rounded-lg px-2.5 text-[11px] font-medium cursor-pointer ${
-                        active
-                          ? "bg-zinc-900 text-white dark:bg-white/15 dark:text-white"
-                          : "text-[var(--stroke-ink-muted)] hover:bg-zinc-100 hover:text-zinc-900 dark:hover:bg-white/[0.05] dark:hover:text-zinc-200"
-                      }`}
-                    >
-                      <Icon className="h-3 w-3" />
-                      <span>{m.label}</span>
-                    </button>
-                  );
-                })}
-                <button
-                  type="button"
-                  onClick={onOpenSkills}
-                  className="ml-1 inline-flex h-7 items-center gap-1 rounded-lg px-2 text-[11px] text-[var(--stroke-ink-muted)] hover:bg-zinc-100 hover:text-zinc-900 dark:hover:bg-white/[0.05] dark:hover:text-zinc-200 cursor-pointer"
-                >
-                  <Blocks className="h-3 w-3" />
-                  <span>{skills.length} skills</span>
-                </button>
-              </div>
-
+      {/* Main Canvas: Centered Minimal Hero OR Active Chat Stream */}
+      {isEmpty ? (
+        <div className="relative z-10 flex flex-1 flex-col items-center justify-center px-6 pb-16">
+          <h1 className="font-display text-3xl font-medium tracking-tight text-zinc-900 dark:text-zinc-100 sm:text-[34px]">
+            Ready to <span className="stroke-gradient-text">build?</span>
+          </h1>
+          <div className="mt-7 w-full">{composerElement}</div>
+          <div className="mt-5 flex max-w-[680px] flex-wrap items-center justify-center gap-1.5">
+            {QUICK_PROMPTS.map((q) => (
               <button
+                key={q}
                 type="button"
-                disabled={!input.trim() || sending}
-                onClick={() => void handleSubmit()}
-                aria-label="Send request"
-                className="stroke-primary-gradient inline-flex h-8 w-8 items-center justify-center rounded-xl disabled:opacity-40 cursor-pointer"
+                onClick={() => void handleSubmit(q)}
+                className="rounded-full border border-[var(--stroke-border)] bg-white/55 px-3 py-1 text-[11.5px] text-[var(--stroke-ink-muted)] hover:bg-zinc-100 hover:text-zinc-900 dark:bg-white/[0.025] dark:hover:bg-white/[0.06] dark:hover:text-zinc-100 cursor-pointer"
               >
-                {sending ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                ) : (
-                  <ArrowUp className="h-4 w-4" />
-                )}
+                {q}
               </button>
-            </div>
+            ))}
           </div>
         </div>
-      </div>
+      ) : (
+        <>
+          <div className="stroke-scrollbar relative z-10 flex-1 overflow-y-auto px-6 py-6">
+            <div className="mx-auto max-w-3xl space-y-6">
+              {messages.map((msg) => {
+                const isUser = msg.role === "user";
+                const showActivity = Boolean(expandedActivity[msg.id]);
+                const badgeLabel = formatAgentBadge(msg.activeAgents, msg.escalated);
+
+                return (
+                  <div
+                    key={msg.id}
+                    className={`group flex ${isUser ? "justify-end" : "justify-start"}`}
+                  >
+                    {isUser ? (
+                      <div className="max-w-[82%] space-y-2 rounded-2xl bg-zinc-900 px-4 py-2.5 text-sm leading-relaxed text-white dark:bg-white/[0.08] dark:text-zinc-100">
+                        {msg.attachments && msg.attachments.length > 0 && (
+                          <div className="flex flex-wrap gap-1.5">
+                            {msg.attachments.map((att) => (
+                              <span
+                                key={att.id}
+                                className="inline-flex items-center gap-1.5 rounded-md bg-white/12 px-2 py-0.5 text-[11px]"
+                              >
+                                {att.previewDataUrl ? (
+                                  <img
+                                    src={att.previewDataUrl}
+                                    alt={att.name}
+                                    className="h-5 w-5 rounded object-cover"
+                                  />
+                                ) : (
+                                  <FileText className="h-3 w-3 opacity-80" />
+                                )}
+                                <span className="max-w-[140px] truncate">{att.name}</span>
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                        <div className="whitespace-pre-wrap break-words">{msg.text}</div>
+                      </div>
+                    ) : (
+                      <div className="w-full max-w-[92%] space-y-2 text-sm leading-relaxed text-zinc-900 dark:text-zinc-100">
+                        <div className="flex items-center gap-2 text-[11px]">
+                          <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--stroke-border)] bg-white/60 px-2 py-0.5 font-medium text-zinc-700 dark:bg-white/[0.045] dark:text-zinc-300">
+                            <span
+                              className={`h-1.5 w-1.5 rounded-full ${
+                                msg.escalated ? "bg-indigo-400" : "bg-emerald-400"
+                              }`}
+                            />
+                            {badgeLabel}
+                          </span>
+                          {msg.pending && (
+                            <span className="stroke-shimmer-text text-[11px]">thinking…</span>
+                          )}
+                          {msg.cancelled && (
+                            <span className="text-[11px] text-[var(--stroke-ink-muted)]">
+                              stopped
+                            </span>
+                          )}
+                          {!msg.pending && msg.text && (
+                            <button
+                              type="button"
+                              onClick={() => void copyMessage(msg.id, msg.text)}
+                              aria-label="Copy response"
+                              className="ml-auto rounded p-1 text-[var(--stroke-ink-muted)] opacity-0 group-hover:opacity-100 hover:bg-zinc-200/70 dark:hover:bg-white/[0.08] cursor-pointer"
+                            >
+                              {copiedId === msg.id ? (
+                                <Check className="h-3 w-3 text-emerald-500" />
+                              ) : (
+                                <Copy className="h-3 w-3" />
+                              )}
+                            </button>
+                          )}
+                        </div>
+
+                        <div className="whitespace-pre-wrap break-words text-[14px] leading-[1.68]">
+                          {msg.text || (msg.pending ? "" : "No output returned.")}
+                        </div>
+
+                        {msg.authRequired && (
+                          <button
+                            type="button"
+                            onClick={onOpenFreebuffTerminal}
+                            className="stroke-primary-gradient inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-semibold cursor-pointer"
+                          >
+                            <ExternalLink className="h-3.5 w-3.5" />
+                            <span>Complete Freebuff Sign-In</span>
+                          </button>
+                        )}
+
+                        {msg.rawActivity && msg.rawActivity.trim().length > 0 && (
+                          <div className="pt-0.5">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setExpandedActivity((prev) => ({
+                                  ...prev,
+                                  [msg.id]: !prev[msg.id],
+                                }))
+                              }
+                              className="inline-flex items-center gap-1 text-[11px] text-[var(--stroke-ink-muted)] hover:text-zinc-900 dark:hover:text-zinc-200 cursor-pointer"
+                            >
+                              {showActivity ? (
+                                <ChevronDown className="h-3 w-3" />
+                              ) : (
+                                <ChevronRight className="h-3 w-3" />
+                              )}
+                              <span>Activity</span>
+                            </button>
+                            {showActivity && (
+                              <pre className="stroke-scrollbar mt-1.5 max-h-48 overflow-auto rounded-xl border border-[var(--stroke-border)] bg-zinc-950/90 p-3 font-mono text-[11px] leading-relaxed text-zinc-400">
+                                {msg.rawActivity}
+                              </pre>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+              <div ref={bottomRef} />
+            </div>
+          </div>
+
+          <div className="relative z-20 shrink-0 px-6 pb-5 pt-2">{composerElement}</div>
+        </>
+      )}
     </div>
   );
 }

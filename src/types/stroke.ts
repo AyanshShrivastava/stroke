@@ -1,6 +1,14 @@
 export type AgentId = "freebuff" | "opencode" | "freepi" | "kilo";
 export type RoutingMode = "auto" | "solo" | "team";
-export type AppView = "chat" | "swarm" | "agents" | "skills" | "mcp" | "settings";
+export type SettingsTab =
+  | "general"
+  | "agents"
+  | "skills"
+  | "mcp"
+  | "swarm"
+  | "terminals"
+  | "updates";
+export type AppView = "chat" | "settings";
 
 export interface StrokeSettings {
   workspaceDir: string;
@@ -8,6 +16,8 @@ export interface StrokeSettings {
   autoStartA2a: boolean;
   autoSyncSkills: boolean;
   autoSyncA2aMcp: boolean;
+  autoCheckUpdates: boolean;
+  autoDownloadUpdates: boolean;
   routingMode: RoutingMode;
   theme: "dark" | "light";
   setupCompleted: boolean;
@@ -27,6 +37,8 @@ export interface CliStatus {
   docsUrl: string;
   loginCommand: string[];
   hasNpxFallback: boolean;
+  minNodeVersion: string | null;
+  nodeCompatible: boolean;
 }
 
 export interface RuntimeEnvironment {
@@ -35,11 +47,15 @@ export interface RuntimeEnvironment {
   nodeInstalled: boolean;
   nodeVersion: string | null;
   nodePath: string | null;
+  nodeMeetsFreepi: boolean;
+  nodeIsLatestLts: boolean;
   npmInstalled: boolean;
   npmVersion: string | null;
   npmPath: string | null;
   npxPath: string | null;
   gitInstalled: boolean;
+  brewInstalled: boolean;
+  wingetInstalled: boolean;
   clis: CliStatus[];
 }
 
@@ -78,6 +94,7 @@ export interface A2AStatus {
   installDir: string;
   installed: boolean;
   lastError: string | null;
+  logPath: string;
 }
 
 export interface PeerAgent {
@@ -227,22 +244,71 @@ export interface SkillSyncReport {
   }[];
 }
 
+export interface WorkspaceProject {
+  id: string;
+  name: string;
+  path: string;
+  createdAt: string;
+}
+
+export interface SavedAttachment {
+  id: string;
+  kind: "file" | "folder" | "image" | "screen";
+  name: string;
+  path: string;
+  previewDataUrl?: string | null;
+}
+
+export interface SavedChatMessage {
+  id: string;
+  role: "user" | "assistant";
+  text: string;
+  rawActivity?: string | null;
+  agentId?: string | null;
+  activeAgents?: string[] | null;
+  escalated?: boolean | null;
+  authRequired?: boolean | null;
+  timestamp: string;
+  skillsMentioned?: string[] | null;
+  attachments?: SavedAttachment[] | null;
+}
+
+export interface SavedConversation {
+  id: string;
+  projectId: string | null;
+  title: string;
+  messages: SavedChatMessage[];
+  updatedAt: string;
+  createdAt: string;
+}
+
+export interface WorkspaceData {
+  projects: WorkspaceProject[];
+  conversations: SavedConversation[];
+  activeProjectId: string | null;
+  activeConversationId: string | null;
+}
+
 export interface ChatRouteResult {
   messageId: string;
-  mode: "simple" | "team" | "auth_required";
+  mode: "simple" | "team";
   escalated: boolean;
   primaryAgent: string;
   activeAgents: string[];
-  replyPreview: string;
+  a2aActive: boolean;
 }
 
 export interface ChatStreamEvent {
   messageId: string;
   agentId: string;
+  activeAgents: string[];
+  a2aActive: boolean;
   text: string;
-  mode: "simple" | "team" | "auth_required";
+  rawActivity: string;
+  mode: "simple" | "team";
   escalated: boolean;
   authRequired: boolean;
+  cancelled: boolean;
   done: boolean;
 }
 
@@ -250,10 +316,33 @@ export interface ChatMessage {
   id: string;
   role: "user" | "assistant";
   text: string;
+  rawActivity?: string;
   agentId?: string;
+  activeAgents?: string[];
   escalated?: boolean;
   authRequired?: boolean;
+  cancelled?: boolean;
   pending?: boolean;
   timestamp: string;
   skillsMentioned?: string[];
+  attachments?: SavedAttachment[];
+}
+
+export interface UpdateInfo {
+  currentVersion: string;
+  latestVersion: string;
+  updateAvailable: boolean;
+  releaseUrl: string;
+  assetName: string | null;
+  assetUrl: string | null;
+  assetSizeBytes: number | null;
+  notes: string;
+}
+
+export interface UpdateProgressEvent {
+  downloadedBytes: number;
+  totalBytes: number;
+  percent: number;
+  done: boolean;
+  path: string | null;
 }

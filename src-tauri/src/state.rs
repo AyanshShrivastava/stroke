@@ -14,6 +14,8 @@ pub struct StrokeSettings {
     pub auto_start_a2a: bool,
     pub auto_sync_skills: bool,
     pub auto_sync_a2a_mcp: bool,
+    pub auto_check_updates: bool,
+    pub auto_download_updates: bool,
     pub routing_mode: String, // "auto" | "solo" | "team"
     pub theme: String,        // "dark" | "light"
     pub setup_completed: bool,
@@ -30,7 +32,10 @@ impl Default for StrokeSettings {
             a2a_port: 4310,
             auto_start_a2a: true,
             auto_sync_skills: true,
-            auto_sync_a2a_mcp: true,
+            // Users start from 0 MCP servers; Stroke never auto-imports or pre-fills MCP configs.
+            auto_sync_a2a_mcp: false,
+            auto_check_updates: true,
+            auto_download_updates: false,
             routing_mode: "auto".to_string(),
             theme: "dark".to_string(),
             setup_completed: false,
@@ -63,6 +68,9 @@ impl AppState {
     }
 
     pub fn save_settings(&self, next: &StrokeSettings) -> Result<(), String> {
+        if !(1024..=65535).contains(&next.a2a_port) {
+            return Err("A2A port must be between 1024 and 65535.".into());
+        }
         std::fs::create_dir_all(&self.app_data_dir)
             .map_err(|e| format!("Failed to create app data dir: {e}"))?;
         let json = serde_json::to_string_pretty(next)

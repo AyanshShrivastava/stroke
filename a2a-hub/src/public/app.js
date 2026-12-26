@@ -1086,7 +1086,7 @@ function openNewTaskModal() {
       <form id="form-new-task">
         <div class="form-field">
           <label for="f-task-title">Title</label>
-          <input id="f-task-title" required placeholder="e.g. Polish timeline scrubber for :8501 previewer" />
+          <input id="f-task-title" required placeholder="e.g. Build modular combat hitbox system" />
         </div>
         <div class="form-field">
           <label for="f-task-desc">Description</label>
@@ -1145,7 +1145,7 @@ function openNewDecisionModal() {
       <form id="form-new-decision">
         <div class="form-field">
           <label for="f-dec-title">Title</label>
-          <input id="f-dec-title" required placeholder="e.g. Keep Animation Previewer on localhost:8501" />
+          <input id="f-dec-title" required placeholder="e.g. Keep shared state server-authoritative" />
         </div>
         <div class="form-field">
           <label for="f-dec-body">Agreed Decision</label>
@@ -1565,7 +1565,7 @@ async function init() {
   bindEvents();
   const port = window.location.port || "80";
   $("port-badge").textContent = `:${port}`;
-  $("port-badge").title = `A2A Hub on port ${port} · isolated from :8501 previewer`;
+  $("port-badge").title = `A2A Hub on port ${port}`;
 
   const [snapshot, setup] = await Promise.all([api("/api/snapshot"), api("/api/setup")]);
   state.snapshot = snapshot;

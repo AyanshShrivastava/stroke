@@ -58,7 +58,6 @@ pub fn resolve_bundled_skills_dir(resource_dir: &Path) -> PathBuf {
     if bundled.exists() {
         return bundled;
     }
-    // Dev fallback relative to repo root
     let dev = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../skills");
     if dev.exists() {
         return dev;
@@ -71,7 +70,8 @@ pub fn skill_target_dirs() -> Vec<(&'static str, PathBuf)> {
     vec![
         ("Freebuff & Freepi", home.join(".agents").join("skills")),
         ("OpenCode", home.join(".config").join("opencode").join("skills")),
-        ("Kilo", home.join(".config").join("kilo").join("skills")),
+        // Documented Kilo global skills directory (Kilo also discovers ~/.agents/skills)
+        ("Kilo", home.join(".kilo").join("skills")),
     ]
 }
 
@@ -163,12 +163,28 @@ fn parse_frontmatter(md: &str) -> (String, String) {
     let mut desc = String::new();
     for line in fm.lines() {
         if let Some(v) = line.strip_prefix("name:") {
-            name = v.trim().trim_matches('"').trim_matches('\'').to_string();
+            name = unquote_yaml(v.trim());
         } else if let Some(v) = line.strip_prefix("description:") {
-            desc = v.trim().trim_matches('"').trim_matches('\'').to_string();
+            desc = unquote_yaml(v.trim());
         }
     }
     (name, desc.chars().take(320).collect())
+}
+
+fn unquote_yaml(raw: &str) -> String {
+    if raw.starts_with('"') && raw.ends_with('"') {
+        if let Ok(s) = serde_json::from_str::<String>(raw) {
+            return s;
+        }
+    }
+    raw.trim_matches('"').trim_matches('\'').to_string()
+}
+
+fn format_custom_skill_md(name: &str, description: &str, body: &str) -> String {
+    // JSON double-quoted scalars are valid YAML 1.2 strings and safely escape colons, quotes, newlines, and brackets.
+    let q_name = serde_json::to_string(name.trim()).unwrap_or_else(|_| "\"Custom Skill\"".into());
+    let q_desc = serde_json::to_string(description.trim()).unwrap_or_else(|_| "\"Custom skill.\"".into());
+    format!("---\nname: {q_name}\ndescription: {q_desc}\n---\n\n{}\n", body.trim())
 }
 
 pub fn list_skills(resource_dir: &Path) -> Vec<SkillSummary> {
@@ -198,7 +214,6 @@ pub fn list_skills(resource_dir: &Path) -> Vec<SkillSummary> {
         }
     }
 
-    // Merge any additional user-local skills from ~/.agents/skills
     let local_dir = home_dir().join(".agents").join("skills");
     if let Ok(entries) = std::fs::read_dir(&local_dir) {
         for entry in entries.flatten() {
@@ -249,12 +264,9 @@ pub fn read_skill_markdown(resource_dir: &Path, skill_id: &str) -> Result<String
     Err(format!("Skill not found: {id}"))
 }
 
-fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<(), String> {
+fn copy_dir_recursive(src: &Path, dst: &Path, overwrite: bool) -> Result<(), String> {
     for entry in WalkDir::new(src).into_iter().filter_map(|e| e.ok()) {
-        let rel = entry
-            .path()
-            .strip_prefix(src)
-            .map_err(|e| e.to_string())?;
+        let rel = entry.path().strip_prefix(src).map_err(|e| e.to_string())?;
         let target = dst.join(rel);
         if entry.file_type().is_dir() {
             std::fs::create_dir_all(&target).map_err(|e| e.to_string())?;
@@ -262,7 +274,7 @@ fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<(), String> {
             if let Some(parent) = target.parent() {
                 std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
             }
-            if !target.exists() {
+            if overwrite || !target.exists() {
                 std::fs::copy(entry.path(), &target).map_err(|e| e.to_string())?;
             }
         }
@@ -270,9 +282,12 @@ fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Copies missing bundled skills cleanly into all CLI skill directories without overwriting user edits.
+/// Syncs bundled skills to all CLI directories. Refreshes bundled folders when Stroke version updates,
+/// while preserving any custom skills marked with `.stroke-custom`.
 pub fn sync_skills_to_all_clis(resource_dir: &Path) -> Result<SkillSyncReport, String> {
     let bundled_dir = resolve_bundled_skills_dir(resource_dir);
+    let app_version = env!("CARGO_PKG_VERSION");
+
     let mut skill_dirs = Vec::new();
     if let Ok(entries) = std::fs::read_dir(&bundled_dir) {
         for entry in entries.flatten() {
@@ -290,16 +305,25 @@ pub fn sync_skills_to_all_clis(resource_dir: &Path) -> Result<SkillSyncReport, S
         let res = (|| -> Result<usize, String> {
             std::fs::create_dir_all(&target_root)
                 .map_err(|e| format!("Failed creating {}: {e}", target_root.display()))?;
+            let stamp = target_root.join(".stroke-skills-version");
+            let current = std::fs::read_to_string(&stamp).unwrap_or_default();
+            let refresh = current.trim() != app_version;
+
             let mut synced = 0usize;
             for (id, src_path) in &skill_dirs {
                 let dst = target_root.join(id);
-                if dst.exists() {
+                if dst.join(".stroke-custom").exists() {
                     synced += 1;
                     continue;
                 }
-                copy_dir_recursive(src_path, &dst)?;
+                if dst.exists() && !refresh {
+                    synced += 1;
+                    continue;
+                }
+                copy_dir_recursive(src_path, &dst, refresh)?;
                 synced += 1;
             }
+            let _ = std::fs::write(&stamp, app_version);
             Ok(synced)
         })();
         match res {
@@ -333,18 +357,14 @@ pub fn create_custom_skill(
     body: &str,
 ) -> Result<SkillSummary, String> {
     let clean_id = validate_skill_id(id)?;
-    let md = format!(
-        "---\nname: {}\ndescription: {}\n---\n\n{}\n",
-        name.trim().replace('\n', " "),
-        description.trim().replace('\n', " "),
-        body.trim()
-    );
+    let md = format_custom_skill_md(name, description, body);
     let mut primary_path = PathBuf::new();
     for (_, root) in skill_target_dirs() {
         let dir = root.join(&clean_id);
         std::fs::create_dir_all(&dir).map_err(|e| format!("Failed creating skill dir: {e}"))?;
-        let file = dir.join("SKILL.md");
-        std::fs::write(&file, &md).map_err(|e| format!("Failed writing SKILL.md: {e}"))?;
+        std::fs::write(dir.join("SKILL.md"), &md).map_err(|e| format!("Failed writing SKILL.md: {e}"))?;
+        // Marker ensures future Stroke bundle refreshes never overwrite user custom skills.
+        let _ = std::fs::write(dir.join(".stroke-custom"), "1");
         if primary_path.as_os_str().is_empty() {
             primary_path = dir;
         }
@@ -384,5 +404,13 @@ mod tests {
         assert_eq!(classify_skill("blender-rigging", "Armature"), "Blender");
         assert_eq!(classify_skill("tauri-build", "Release DMG"), "Desktop & Tauri");
         assert_eq!(classify_skill("genre-shooter", "FPS map"), "Game Design");
+    }
+
+    #[test]
+    fn safely_escapes_yaml_frontmatter_special_chars() {
+        let md = format_custom_skill_md("Combat: \"V2\"", "Line 1\nLine 2: #tag", "Body");
+        let (name, desc) = parse_frontmatter(&md);
+        assert_eq!(name, "Combat: \"V2\"");
+        assert_eq!(desc, "Line 1\nLine 2: #tag");
     }
 }

@@ -124,10 +124,10 @@ test("Peer-to-Peer A2A Hub full multi-agent collaboration, concurrency, review, 
     // 2. Propose tasks and race-test parallel task claiming
     const t1Res = parseToolJson(
       await antigravity.call("board_create_task", {
-        title: "Build keyframe scrubber for :8501 previewer",
+        title: "Build modular combat hitbox system",
         description: "Timeline slider synced with Roblox rig frames",
         priority: "high",
-        target_resources: ["previewer/timeline.py"],
+        target_resources: ["combat/hitbox.lua"],
       })
     );
     const t2Res = parseToolJson(
@@ -140,7 +140,7 @@ test("Peer-to-Peer A2A Hub full multi-agent collaboration, concurrency, review, 
     );
     const t3Res = parseToolJson(
       await copilot.call("board_create_task", {
-        title: "Add unit tests for previewer state parser",
+        title: "Add unit tests for combat state parser",
         priority: "medium",
         target_resources: ["tests/parser.test.py"],
       })
@@ -257,7 +257,7 @@ test("Peer-to-Peer A2A Hub full multi-agent collaboration, concurrency, review, 
         params: {
           message: {
             role: "agent",
-            parts: [{ kind: "text", text: "Keep previewer isolated on :8501." }],
+            parts: [{ kind: "text", text: "Keep hub isolated on :4310." }],
             metadata: {
               fromAgent: "copilot",
               toAgent: "all",
@@ -271,12 +271,12 @@ test("Peer-to-Peer A2A Hub full multi-agent collaboration, concurrency, review, 
     const a2aRpcData = (await a2aRpcRes.json()) as {
       result: { parts: Array<{ text: string }> };
     };
-    assert.match(a2aRpcData.result.parts[0].text, /8501/);
+    assert.match(a2aRpcData.result.parts[0].text, /4310/);
 
     const dec1 = parseToolJson(
       await antigravity.call("blackboard_record_decision", {
         title: "Port Isolation Policy",
-        decision: "A2A Hub runs on :4310, Animation Previewer stays on :8501",
+        decision: "A2A Hub runs on :4310 with isolated SQLite WAL state",
         rationale: "Allows simultaneous live preview and A2A monitoring",
         status: "proposed",
       })
@@ -297,7 +297,7 @@ test("Peer-to-Peer A2A Hub full multi-agent collaboration, concurrency, review, 
       await clientsById[t1Owner].call("board_submit_for_review", {
         task_id: t1Id,
         summary: "Implemented 60fps keyframe scrubber slider",
-        artifacts_touched: ["previewer/timeline.py"],
+        artifacts_touched: ["combat/hitbox.lua"],
       })
     );
     assert.equal(subRes.ok, true);
@@ -366,7 +366,7 @@ test("Peer-to-Peer A2A Hub full multi-agent collaboration, concurrency, review, 
         task_id: t2Id,
         reason: "rate_limited",
         done_summary: "Implemented upper torso breathing curve",
-        remaining_work: "Add subtle head bob and test in :8501 previewer",
+        remaining_work: "Add subtle hit-stop polish and verify frame timing",
         touched_resources: ["roblox/idle_anim.lua"],
         next_step: "Open roblox/idle_anim.lua line 48 and wire head CFrame offset",
       })
@@ -478,7 +478,7 @@ test("Stdio MCP bridge fallback and Human-in-the-loop dashboard APIs work end-to
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        goal: "Build Roblox sword combo animation + :8501 previewer scrubber",
+        goal: "Build Roblox sword combo system with peer-reviewed VFX",
         updatedBy: "human",
       }),
     });
@@ -501,7 +501,7 @@ test("Stdio MCP bridge fallback and Human-in-the-loop dashboard APIs work end-to
       arguments: {},
     });
     const after = parseToolJson(afterRaw);
-    assert.match(after.charter.goal, /sword combo animation/);
+    assert.match(after.charter.goal, /sword combo system/);
     assert.ok(
       after.recentMessages.some((m: { body: string }) =>
         m.body.includes("smooth easing between hit 2 and hit 3")

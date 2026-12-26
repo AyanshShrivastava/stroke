@@ -34,7 +34,7 @@ Usage:
   node dist/cli.js [options]
 
 Options:
-  -p, --port <number>   HTTP/Dashboard/MCP port (default: 4310; avoids 8501)
+  -p, --port <number>   HTTP/Dashboard/MCP port (default: 4310)
   -H, --host <addr>     Bind address (default: 127.0.0.1)
   -d, --db <path>       SQLite database path (default: ./data/a2a-hub.db)
   --print-configs       Print Antigravity, Freebuff, Copilot, OpenCode, and DeepAI Code MCP JSON configs and exit
@@ -54,12 +54,6 @@ async function main() {
     const setup = buildSetupConfigs(`http://${opts.host}:${opts.port}`);
     console.log(JSON.stringify(setup, null, 2));
     return;
-  }
-
-  if (opts.port === 8501) {
-    console.warn(
-      "[a2a-hub] Warning: Port 8501 is typically used by your Roblox Animation Previewer. Consider --port 4310."
-    );
   }
 
   const running = await startHubServer({

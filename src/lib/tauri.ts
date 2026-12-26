@@ -12,10 +12,14 @@ import type {
   PtyOutputEvent,
   PtySessionInfo,
   RuntimeEnvironment,
+  SavedAttachment,
   SkillSummary,
   SkillSyncReport,
   StrokeSettings,
   UnifiedMcpServer,
+  UpdateInfo,
+  UpdateProgressEvent,
+  WorkspaceData,
 } from "../types/stroke";
 
 export function isTauriRuntime(): boolean {
@@ -41,6 +45,10 @@ export const strokeApi = {
     assertTauri();
     return invoke<RuntimeEnvironment>("check_environment");
   },
+  upgradeNode: () => {
+    assertTauri();
+    return invoke<RuntimeEnvironment>("upgrade_node");
+  },
   installCliTool: (cliId: string) => {
     assertTauri();
     return invoke<CliStatus>("install_cli_tool", { cliId });
@@ -48,11 +56,18 @@ export const strokeApi = {
   bootstrapStroke: () => {
     assertTauri();
     return invoke<{
-      skills: SkillSyncReport;
-      mcp: McpSyncSummary;
+      skills: SkillSyncReport | null;
+      mcp: McpSyncSummary | null;
       a2a: A2AStatus | null;
       settings: StrokeSettings;
     }>("bootstrap_stroke");
+  },
+  applyA2aPort: (newPort: number) => {
+    assertTauri();
+    return invoke<{
+      settings: StrokeSettings;
+      a2a: A2AStatus;
+    }>("apply_a2a_port", { newPort });
   },
   ptyList: () => {
     assertTauri();
@@ -160,9 +175,33 @@ export const strokeApi = {
     assertTauri();
     return invoke<SkillSummary>("skills_create_custom", input);
   },
-  chatSubmit: (prompt: string, routingMode?: string) => {
+  chatSubmit: (prompt: string, routingMode?: string, attachments?: SavedAttachment[]) => {
     assertTauri();
-    return invoke<ChatRouteResult>("chat_submit", { prompt, routingMode });
+    return invoke<ChatRouteResult>("chat_submit", { prompt, routingMode, attachments });
+  },
+  chatCancel: () => {
+    assertTauri();
+    return invoke<void>("chat_cancel");
+  },
+  workspaceLoad: () => {
+    assertTauri();
+    return invoke<WorkspaceData>("workspace_load");
+  },
+  workspaceSave: (data: WorkspaceData) => {
+    assertTauri();
+    return invoke<void>("workspace_save", { data });
+  },
+  attachImagePng: (dataUrl: string, label: string) => {
+    assertTauri();
+    return invoke<SavedAttachment>("attach_image_png", { dataUrl, label });
+  },
+  updateCheck: () => {
+    assertTauri();
+    return invoke<UpdateInfo>("update_check");
+  },
+  updateDownloadAndOpen: (info: UpdateInfo) => {
+    assertTauri();
+    return invoke<string>("update_download_and_open", { info });
   },
   onPtyOutput: (cb: (ev: PtyOutputEvent) => void): Promise<UnlistenFn> =>
     listen<PtyOutputEvent>("pty:output", (e) => cb(e.payload)),
@@ -174,4 +213,6 @@ export const strokeApi = {
     listen<A2ASnapshot>("a2a:snapshot", (e) => cb(e.payload)),
   onChatStream: (cb: (ev: ChatStreamEvent) => void): Promise<UnlistenFn> =>
     listen<ChatStreamEvent>("chat:stream", (e) => cb(e.payload)),
+  onUpdateProgress: (cb: (ev: UpdateProgressEvent) => void): Promise<UnlistenFn> =>
+    listen<UpdateProgressEvent>("update:progress", (e) => cb(e.payload)),
 };
