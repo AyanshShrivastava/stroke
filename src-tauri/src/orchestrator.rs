@@ -181,7 +181,7 @@ impl Orchestrator {
                     return false;
                 }
                 // Drop orphaned numeric/punctuation fragments (e.g. "9m", "35;39m", "31H|", "5;39m", "| Open |")
-                if l == "| Open |" || l == "Open" {
+                if *l == "| Open |" || *l == "Open" {
                     return false;
                 }
                 let alpha_count = l.chars().filter(|c| c.is_ascii_alphabetic()).count();
