@@ -1,0 +1,448 @@
+<!doctype html>
+<html lang="en" class="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Stroke — Minimalist Multi-Agent Game-Dev Desktop Studio</title>
+    <meta
+      name="description"
+      content="Stroke wraps Freebuff, OpenCode, Freepi, and Kilo inside one calm desktop studio with automatic A2A peer collaboration, unified MCP sync, 403 skills, screen sharing, and image/audio API keys."
+    />
+    <meta name="theme-color" content="#09090b" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500&display=swap"
+      rel="stylesheet"
+    />
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="data:image/svg+xml,%3Csvg viewBox='0 0 64 64' fill='none' xmlns='http://www.w3.org/2000/svg'%3E%3Crect width='64' height='64' rx='15' fill='%230d0d10'/%3E%3Cpath d='M12 41.5L23.5 19.5C24.7 17.2 27.6 16.5 29.8 17.8C31.7 18.9 32.3 21.3 31.2 23.2L19.7 45.2C18.5 47.5 15.6 48.2 13.4 46.9C11.5 45.8 10.9 43.4 12 41.5Z' fill='%23f4f4f5'/%3E%3Cpath d='M23.5 46.0L38.2 16.8C39.3 14.5 42.1 13.6 44.4 14.8C46.5 15.9 47.3 18.5 46.2 20.6L31.5 49.8C30.4 52.1 27.6 53.0 25.3 51.8C23.2 50.7 22.4 48.1 23.5 46.0Z' fill='%23f4f4f5'/%3E%3Cpath d='M39.2 44.8L48.6 26.2C49.6 24.2 52.0 23.4 54.0 24.4C55.9 25.4 56.6 27.7 55.6 29.6L46.2 48.2C45.2 50.2 42.8 51.0 40.8 50.0C38.9 49.0 38.2 46.7 39.2 44.8Z' fill='%23f4f4f5' fill-opacity='.72'/%3E%3C/svg%3E"
+    />
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <div class="aurora-bg" aria-hidden="true"></div>
+    <div class="grain" aria-hidden="true"></div>
+
+    <!-- Top Navigation -->
+    <header class="site-header">
+      <div class="container header-inner">
+        <a href="#top" class="brand" aria-label="Stroke Home">
+          <svg viewBox="0 0 64 64" fill="none" class="brand-mark" aria-hidden="true">
+            <path d="M12 41.5L23.5 19.5C24.7 17.2 27.6 16.5 29.8 17.8C31.7 18.9 32.3 21.3 31.2 23.2L19.7 45.2C18.5 47.5 15.6 48.2 13.4 46.9C11.5 45.8 10.9 43.4 12 41.5Z" fill="currentColor"/>
+            <path d="M23.5 46.0L38.2 16.8C39.3 14.5 42.1 13.6 44.4 14.8C46.5 15.9 47.3 18.5 46.2 20.6L31.5 49.8C30.4 52.1 27.6 53.0 25.3 51.8C23.2 50.7 22.4 48.1 23.5 46.0Z" fill="currentColor"/>
+            <path d="M39.2 44.8L48.6 26.2C49.6 24.2 52.0 23.4 54.0 24.4C55.9 25.4 56.6 27.7 55.6 29.6L46.2 48.2C45.2 50.2 42.8 51.0 40.8 50.0C38.9 49.0 38.2 46.7 39.2 44.8Z" fill="currentColor" fill-opacity="0.68"/>
+          </svg>
+          <span>Stroke</span>
+        </a>
+
+        <nav class="header-nav" aria-label="Primary">
+          <a href="#problem">The Problem</a>
+          <a href="#vision">Vision</a>
+          <a href="#how-it-was-made">How It Was Made</a>
+          <a href="#downloads">Downloads</a>
+        </nav>
+
+        <div class="header-actions">
+          <button
+            id="theme-toggle"
+            type="button"
+            class="icon-btn"
+            aria-label="Toggle light and dark theme"
+            title="Toggle theme"
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" class="icon-sun">
+              <circle cx="12" cy="12" r="4"/>
+              <path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>
+            </svg>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" class="icon-moon">
+              <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>
+            </svg>
+          </button>
+          <a
+            href="https://github.com/AyanshShrivastava/stroke"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="btn btn-ghost btn-sm"
+          >
+            GitHub
+          </a>
+        </div>
+      </div>
+    </header>
+
+    <main id="top">
+      <!-- Hero -->
+      <section class="hero container">
+        <div class="pill">
+          <span class="dot"></span>
+          <span id="version-badge">v1.1.2 · Desktop only · Free &amp; MIT</span>
+        </div>
+
+        <h1 class="hero-title">
+          Four AI agents.<br />
+          <span class="gradient-text">One calm desktop studio.</span>
+        </h1>
+
+        <p class="hero-sub">
+          Stroke wraps <strong>Freebuff</strong>, <strong>OpenCode</strong>, <strong>Freepi</strong>, and
+          <strong>Kilo</strong> in a minimalist native app — with automatic A2A peer collaboration, 403
+          game-development skills, unified MCP sync, screen sharing, and image/audio API keys.
+        </p>
+
+        <div class="hero-cta">
+          <button id="primary-download-btn" type="button" class="btn btn-primary btn-lg" data-download-key="mac-arm">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="btn-icon">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+              <polyline points="7 10 12 15 17 10"/>
+              <line x1="12" y1="15" x2="12" y2="3"/>
+            </svg>
+            <span id="primary-download-label">Download for macOS (Apple Silicon)</span>
+          </button>
+          <a href="#downloads" class="btn btn-secondary btn-lg">All installers</a>
+        </div>
+
+        <div class="quick-links" aria-label="Direct platform downloads">
+          <button type="button" class="quick-dl" data-download-key="mac-arm">macOS Silicon (.dmg)</button>
+          <span>·</span>
+          <button type="button" class="quick-dl" data-download-key="mac-intel">macOS Intel (.dmg)</button>
+          <span>·</span>
+          <button type="button" class="quick-dl" data-download-key="win-exe">Windows (.exe)</button>
+          <span>·</span>
+          <button type="button" class="quick-dl" data-download-key="linux-appimage">Linux (.AppImage)</button>
+        </div>
+
+        <!-- Crisp Code-Rendered Mist App Mockup -->
+        <div class="studio-frame" role="img" aria-label="Stroke desktop workspace preview">
+          <div class="frame-sidebar">
+            <div class="frame-brand-row">
+              <span class="mini-logo">Stroke</span>
+              <span class="mini-key">⌘K</span>
+            </div>
+            <div class="mini-new">+ New Chat</div>
+            <div class="mini-group-label">Projects</div>
+            <div class="mini-item active">roblox-rpg</div>
+            <div class="mini-item">sci-fi-sword-blender</div>
+            <div class="mini-group-label">Recents</div>
+            <div class="mini-item">R15 combat hitbox audit</div>
+            <div class="mini-item">Sword trail VFX &amp; SFX</div>
+            <div class="mini-item">Fix DataStore locking</div>
+            <div class="mini-bottom">
+              <span>⚙ Settings</span>
+              <span class="mini-status"><i class="dot"></i> A2A ready</span>
+            </div>
+          </div>
+          <div class="frame-main">
+            <div class="frame-topbar">
+              <span>R15 combat hitbox audit</span>
+              <span class="mini-badge">4 AIs · A2A</span>
+            </div>
+            <div class="frame-center">
+              <div class="bubble-user">
+                Build a server-authoritative R15 sword combo with hit-stop VFX and matching SFX.
+              </div>
+              <div class="bubble-ai">
+                <span class="ai-tag"><i class="dot indigo"></i> 4 AIs · A2A</span>
+                <p>
+                  Freebuff outlined the combat state machine and escalated module splits to OpenCode,
+                  Freepi, and Kilo through your local A2A Hub. Generated swing SFX via
+                  <code>ELEVENLABS_API_KEY</code> and icon drafts via <code>FAL_KEY</code>.
+                </p>
+              </div>
+            </div>
+            <div class="frame-composer">
+              <span class="composer-plus">+</span>
+              <span class="composer-text">Reply… (@ for 403 skills)</span>
+              <span class="composer-mode">Auto</span>
+              <span class="composer-send">↑</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- The Problem -->
+      <section id="problem" class="section container">
+        <div class="section-head">
+          <span class="eyebrow">The Problem</span>
+          <h2>Powerful free AI CLIs shouldn&apos;t feel like wiring a server rack.</h2>
+          <p>
+            Open-source coding agents are remarkably capable — until you try running four of them side by side
+            on a real game project.
+          </p>
+        </div>
+
+        <div class="cards-grid three">
+          <article class="card">
+            <h3>Fragmented setups &amp; broken configs</h3>
+            <p>
+              Every CLI speaks a different schema: <code>mcpServers</code> for Freebuff and Freepi,
+              <code>mcp.servers</code> with <code>disabled</code> for OpenCode V2, and direct
+              <code>mcp</code> with <code>enabled</code> for Kilo. One wrong field breaks everything.
+            </p>
+          </article>
+          <article class="card">
+            <h3>No coordination between agents</h3>
+            <p>
+              Running four terminals manually forces you to play human clipboard — pasting context,
+              avoiding file overwrites, tracking reviews, and guessing which agent is still working.
+            </p>
+          </article>
+          <article class="card">
+            <h3>Missing runtime &amp; creative tooling</h3>
+            <p>
+              Freepi fails silently on older Node versions (needs 22.15+). OAuth sign-in gets skipped.
+              And game devs still need image, texture, voice, and SFX keys wired into every tool.
+            </p>
+          </article>
+        </div>
+      </section>
+
+      <!-- The Vision -->
+      <section id="vision" class="section container">
+        <div class="section-head">
+          <span class="eyebrow">The Vision</span>
+          <h2>One minimalist desktop home where four specialists work as one team.</h2>
+          <p>
+            Stroke is desktop-only — no separate Stroke CLI, no hosted cloud app, no tracking. Just download
+            the installer, sign into the agents you want, and build.
+          </p>
+        </div>
+
+        <div class="cards-grid two">
+          <article class="card">
+            <span class="tag">Routing</span>
+            <h3>Simple stays fast. Complex becomes a swarm.</h3>
+            <p>
+              Quick questions go straight to <strong>Freebuff</strong> with minimal latency. Bigger builds
+              and attachments deterministically spin up your local <strong>A2A Hub</strong> so
+              <strong>OpenCode</strong>, <strong>Freepi</strong>, and <strong>Kilo</strong> collaborate
+              with locks, handoffs, and peer review.
+            </p>
+          </article>
+          <article class="card">
+            <span class="tag">Zero-friction onboarding</span>
+            <h3>Auto-skills &amp; auto-OAuth. MCP starts at zero.</h3>
+            <p>
+              Installing any CLI inside Stroke syncs all <strong>403 game-dev skills</strong> and opens its
+              interactive OAuth sign-in window immediately. Your MCP list starts completely empty — no
+              scraping existing config directories.
+            </p>
+          </article>
+          <article class="card">
+            <span class="tag">Creative pipeline</span>
+            <h3>Screen share, files, fal.ai &amp; ElevenLabs built in.</h3>
+            <p>
+              Use the <code>+</code> button in chat to attach files, folders, images, or live screen/window
+              frames. Optionally enter your <code>FAL_KEY</code> and <code>ELEVENLABS_API_KEY</code> once
+              — stored locally with <code>0600</code> permissions and injected into all four CLIs.
+            </p>
+          </article>
+          <article class="card">
+            <span class="tag">Native desktop craft</span>
+            <h3>Mist minimalism, everything tucked inside Settings.</h3>
+            <p>
+              Keep your main screen pure: <strong>New Chat</strong>, <strong>Projects</strong>,
+              <strong>Recents</strong>, and a drifting OKLCH Mist aurora canvas. Agents, Skills Vault,
+              MCP Hub, Swarm Board, Terminals, Updates, and Node.js checks live cleanly inside Settings.
+            </p>
+          </article>
+        </div>
+      </section>
+
+      <!-- How It Was Made -->
+      <section id="how-it-was-made" class="section container">
+        <div class="section-head">
+          <span class="eyebrow">How It Was Made</span>
+          <h2>Engineered for real OS terminals, not fragile text scraping.</h2>
+          <p>
+            Started from an OpenCode snapshot (safely archived on tag <code>opencode-v2.6.7-backup</code>)
+            and rebuilt from the ground up into a native cross-platform studio.
+          </p>
+        </div>
+
+        <ol class="timeline">
+          <li>
+            <span class="step-num">01</span>
+            <div>
+              <h3>Tauri v2 &amp; Rust <code>portable-pty</code></h3>
+              <p>
+                Every CLI runs inside a real native PTY with a 512 KB rolling ring buffer, race-free
+                history + live subscription, dedicated pop-out OS windows, and least-privilege capabilities.
+              </p>
+            </div>
+          </li>
+          <li>
+            <span class="step-num">02</span>
+            <div>
+              <h3>Vendored A2A Collaboration Hub</h3>
+              <p>
+                Integrated SQLite-backed task board, resource locks, blackboard decisions, handoffs, and
+                SSE streaming — extended with equal <code>freepi</code> and <code>kilo</code> peer presets,
+                rotating 5 MB logs, lockfile-hash dependency installs, and atomic port switching.
+              </p>
+            </div>
+          </li>
+          <li>
+            <span class="step-num">03</span>
+            <div>
+              <h3>403 Secret-Scanned Game-Dev Skills</h3>
+              <p>
+                Indexed and bundled across Roblox (129), Blender (79), 3D &amp; Art (67), Game Design (25),
+                Desktop &amp; Tauri (24), Workflow &amp; AI (24), Backend (18), UI &amp; Web (15), Security
+                (13), and Engines (9) — with safe YAML escaping and version-stamped refreshes that preserve
+                custom skills.
+              </p>
+            </div>
+          </li>
+          <li>
+            <span class="step-num">04</span>
+            <div>
+              <h3>Cross-Platform CI &amp; Direct Auto-Updater</h3>
+              <p>
+                Built via GitHub Actions on Node 24 and Rust stable across macOS (<code>aarch64</code> +
+                <code>x86_64</code>, ad-hoc signed and verified with <code>codesign --verify --deep --strict</code>),
+                Windows (<code>NSIS</code> + <code>MSI</code>), and Linux (<code>AppImage</code> +
+                <code>deb</code> + <code>rpm</code>).
+              </p>
+            </div>
+          </li>
+        </ol>
+      </section>
+
+      <!-- Direct Downloads -->
+      <section id="downloads" class="section container">
+        <div class="section-head">
+          <span class="eyebrow">Direct Downloads</span>
+          <h2>Click any platform — downloads immediately.</h2>
+          <p id="download-meta">
+            All links download the installer binary directly from GitHub Releases without redirecting to the
+            releases webpage.
+          </p>
+        </div>
+
+        <div class="dl-table-wrap">
+          <table class="dl-table">
+            <thead>
+              <tr>
+                <th>Platform</th>
+                <th>Format</th>
+                <th>Size</th>
+                <th class="right">Download</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>macOS</strong> <span class="muted">Apple Silicon (M1–M4)</span></td>
+                <td><code>.dmg</code></td>
+                <td class="mono" data-size-key="mac-arm">~16.6 MB</td>
+                <td class="right"><button type="button" class="btn btn-primary btn-sm" data-download-key="mac-arm">Download</button></td>
+              </tr>
+              <tr>
+                <td><strong>macOS</strong> <span class="muted">Intel (x86_64)</span></td>
+                <td><code>.dmg</code></td>
+                <td class="mono" data-size-key="mac-intel">~16.9 MB</td>
+                <td class="right"><button type="button" class="btn btn-secondary btn-sm" data-download-key="mac-intel">Download</button></td>
+              </tr>
+              <tr>
+                <td><strong>Windows</strong> <span class="muted">x64 (Recommended)</span></td>
+                <td><code>-setup.exe</code></td>
+                <td class="mono" data-size-key="win-exe">~10.7 MB</td>
+                <td class="right"><button type="button" class="btn btn-primary btn-sm" data-download-key="win-exe">Download</button></td>
+              </tr>
+              <tr>
+                <td><strong>Windows</strong> <span class="muted">x64 MSI Installer</span></td>
+                <td><code>.msi</code></td>
+                <td class="mono" data-size-key="win-msi">~16.6 MB</td>
+                <td class="right"><button type="button" class="btn btn-secondary btn-sm" data-download-key="win-msi">Download</button></td>
+              </tr>
+              <tr>
+                <td><strong>Linux</strong> <span class="muted">Universal (x86_64)</span></td>
+                <td><code>.AppImage</code></td>
+                <td class="mono" data-size-key="linux-appimage">~89.2 MB</td>
+                <td class="right"><button type="button" class="btn btn-secondary btn-sm" data-download-key="linux-appimage">Download</button></td>
+              </tr>
+              <tr>
+                <td><strong>Linux</strong> <span class="muted">Debian / Ubuntu</span></td>
+                <td><code>.deb</code></td>
+                <td class="mono" data-size-key="linux-deb">~16.4 MB</td>
+                <td class="right"><button type="button" class="btn btn-secondary btn-sm" data-download-key="linux-deb">Download</button></td>
+              </tr>
+              <tr>
+                <td><strong>Linux</strong> <span class="muted">Fedora / RHEL</span></td>
+                <td><code>.rpm</code></td>
+                <td class="mono" data-size-key="linux-rpm">~16.6 MB</td>
+                <td class="right"><button type="button" class="btn btn-secondary btn-sm" data-download-key="linux-rpm">Download</button></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <aside class="macos-note" aria-label="macOS first-launch note">
+          <div class="note-title">macOS first-launch note (ad-hoc signed)</div>
+          <p>
+            Stroke&apos;s macOS builds are currently ad-hoc signed and not Apple-notarized. If macOS blocks
+            the app or asks for an administrator password when clicking <strong>Open Anyway</strong>, move
+            <code>Stroke.app</code> to <code>~/Applications</code> and run this in Terminal (no
+            <code>sudo</code>):
+          </p>
+          <div class="cmd-box">
+            <code id="macos-cmd">APP="$HOME/Applications/Stroke.app" &amp;&amp; codesign --force --deep --sign - "$APP" &amp;&amp; xattr -dr com.apple.quarantine "$APP"</code>
+            <button id="copy-cmd-btn" type="button" class="btn btn-ghost btn-sm">Copy</button>
+          </div>
+          <p class="note-foot">
+            Only use this with a genuine Stroke release that you trust. Developer ID-signed and
+            Apple-notarized builds are planned for a future release. First-run A2A Hub setup fetches npm
+            dependencies once.
+          </p>
+        </aside>
+      </section>
+
+      <!-- Creator Block -->
+      <section class="section container creator-section">
+        <div class="creator-card">
+          <div>
+            <span class="eyebrow">Developer</span>
+            <h2>Made by Ayansh Shrivastava</h2>
+            <p>
+              Explore more open-source developer tools, multi-agent systems, and game-development projects.
+            </p>
+          </div>
+          <div class="creator-actions">
+            <a
+              href="https://github.com/AyanshShrivastava"
+              target="_blank"
+              rel="noopener noreferrer"
+              class="btn btn-primary btn-lg"
+            >
+              Check out his other projects →
+            </a>
+            <a
+              href="https://github.com/AyanshShrivastava/stroke"
+              target="_blank"
+              rel="noopener noreferrer"
+              class="btn btn-secondary btn-lg"
+            >
+              Star on GitHub
+            </a>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <div class="container footer-inner">
+        <span>Stroke · MIT License · Made by Ayansh Shrivastava</span>
+        <div class="footer-links">
+          <a href="https://github.com/AyanshShrivastava/stroke" target="_blank" rel="noopener noreferrer">Source</a>
+          <a href="https://github.com/AyanshShrivastava/stroke/releases" target="_blank" rel="noopener noreferrer">Releases</a>
+          <a href="https://github.com/AyanshShrivastava" target="_blank" rel="noopener noreferrer">More Projects</a>
+        </div>
+      </div>
+    </footer>
+
+    <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+    <script src="./app.js"></script>
+  </body>
+</html>

@@ -3,6 +3,7 @@ import {
   Blocks,
   Bot,
   Download,
+  Info,
   MessageSquarePlus,
   Network,
   Plug,
@@ -52,6 +53,7 @@ export default function CommandPalette({
       { id: "set-swarm", label: "Settings · Swarm / A2A Board", group: "Settings", icon: Network, run: () => onOpenSettings("swarm") },
       { id: "set-terminals", label: "Settings · Terminals", group: "Settings", icon: TerminalSquare, run: () => onOpenSettings("terminals") },
       { id: "set-updates", label: "Settings · Updates", group: "Settings", icon: Download, run: () => onOpenSettings("updates") },
+      { id: "set-about", label: "Settings · About Developer", group: "Settings", icon: Info, run: () => onOpenSettings("about") },
       { id: "term-toggle", label: "Toggle Terminal Drawer", group: "Terminals", icon: TerminalSquare, run: onToggleTerminals },
       ...(["freebuff", "opencode", "freepi", "kilo"] as const).map((id) => ({
         id: `pop-${id}`,

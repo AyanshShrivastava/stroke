@@ -7,7 +7,8 @@ export type SettingsTab =
   | "mcp"
   | "swarm"
   | "terminals"
-  | "updates";
+  | "updates"
+  | "about";
 export type AppView = "chat" | "settings";
 
 export interface StrokeSettings {

@@ -11,6 +11,7 @@ import {
   EyeOff,
   FolderOpen,
   Image as ImageIcon,
+  Info,
   KeyRound,
   Loader2,
   Network,
@@ -43,6 +44,7 @@ import type {
 import AgentsView from "./AgentsView";
 import McpHubView from "./McpHubView";
 import SkillsVaultView from "./SkillsVaultView";
+import StrokeLogo from "./StrokeLogo";
 import SwarmBoardView from "./SwarmBoardView";
 
 interface SettingsViewProps {
@@ -99,6 +101,7 @@ const TABS: { id: SettingsTab; label: string; icon: typeof SlidersHorizontal }[]
   { id: "swarm", label: "Swarm / A2A", icon: Network },
   { id: "terminals", label: "Terminals", icon: TerminalSquare },
   { id: "updates", label: "Updates", icon: Download },
+  { id: "about", label: "About", icon: Info },
 ];
 
 export default function SettingsView(props: SettingsViewProps) {
@@ -807,7 +810,7 @@ export default function SettingsView(props: SettingsViewProps) {
                       <div className="text-sm font-semibold">
                         {updateInfo?.updateAvailable
                           ? `Stroke v${updateInfo.latestVersion} is available`
-                          : `Stroke v${updateInfo?.currentVersion ?? "1.1.1"}`}
+                          : `Stroke v${updateInfo?.currentVersion ?? "1.1.2"}`}
                       </div>
                       <p className="mt-1 text-xs text-[var(--stroke-ink-muted)]">
                         {updateInfo?.updateAvailable
@@ -894,6 +897,86 @@ export default function SettingsView(props: SettingsViewProps) {
                       <span>View Releases (.dmg / .exe / Linux)</span>
                       <ExternalLink className="h-3 w-3" />
                     </button>
+                  </div>
+                </section>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {activeTab === "about" && (
+          <div className="flex h-full flex-col overflow-hidden">
+            <header className="flex h-13 shrink-0 items-center border-b border-[var(--stroke-border)] px-6">
+              <h2 className="font-display text-sm font-semibold text-zinc-950 dark:text-white">
+                About
+              </h2>
+            </header>
+
+            <div className="stroke-scrollbar flex-1 overflow-y-auto p-6">
+              <div className="mx-auto max-w-2xl space-y-5">
+                <section className="stroke-surface-card space-y-5 rounded-2xl p-6">
+                  <div className="flex items-start justify-between gap-4">
+                    <div className="space-y-2">
+                      <StrokeLogo size="md" />
+                      <p className="text-xs leading-relaxed text-[var(--stroke-ink-muted)] max-w-md">
+                        Minimalist desktop multi-agent game-dev studio wrapping Freebuff, OpenCode,
+                        Freepi, and Kilo with A2A peer collaboration, unified MCP sync, and 403
+                        pre-loaded skills.
+                      </p>
+                    </div>
+                    <span className="shrink-0 rounded-full border border-[var(--stroke-border)] px-2.5 py-0.5 font-mono text-[10.5px] text-[var(--stroke-ink-muted)]">
+                      v{updateInfo?.currentVersion ?? "1.1.2"}
+                    </span>
+                  </div>
+
+                  <div className="border-t border-[var(--stroke-border)] pt-5 space-y-3">
+                    <div>
+                      <div className="text-[11px] font-medium uppercase tracking-wider text-[var(--stroke-ink-muted)]">
+                        Developer
+                      </div>
+                      <div className="mt-1 font-display text-lg font-semibold text-zinc-950 dark:text-white">
+                        Made by Ayansh Shrivastava
+                      </div>
+                      <p className="mt-1 text-xs text-[var(--stroke-ink-muted)]">
+                        Check out his other projects on GitHub.
+                      </p>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => void openUrl("https://github.com/AyanshShrivastava")}
+                        className="stroke-primary-gradient inline-flex h-9 items-center gap-1.5 rounded-lg px-4 text-xs font-semibold cursor-pointer"
+                      >
+                        <span>Check out his other projects</span>
+                        <ExternalLink className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void openUrl("https://github.com/AyanshShrivastava/stroke")
+                        }
+                        className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[var(--stroke-border)] px-3.5 text-xs font-medium hover:bg-zinc-100 dark:hover:bg-white/[0.06] cursor-pointer"
+                      >
+                        <span>Stroke Source</span>
+                        <ExternalLink className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void openUrl("https://ayanshshrivastava.github.io/stroke/")
+                        }
+                        className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[var(--stroke-border)] px-3.5 text-xs font-medium hover:bg-zinc-100 dark:hover:bg-white/[0.06] cursor-pointer"
+                      >
+                        <span>Website</span>
+                        <ExternalLink className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--stroke-border)] pt-4 text-[11px] text-[var(--stroke-ink-muted)]">
+                    <span>MIT License · Desktop-only (.dmg, .exe, Linux)</span>
+                    <span>github.com/AyanshShrivastava</span>
                   </div>
                 </section>
               </div>

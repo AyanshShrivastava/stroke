@@ -22,6 +22,12 @@
 </p>
 
 <p align="center">
+  <a href="https://ayanshshrivastava.github.io/stroke/"><strong>Website &amp; Direct Downloads</strong></a> ·
+  <a href="https://github.com/AyanshShrivastava/stroke/releases/latest">Releases</a> ·
+  <a href="https://github.com/AyanshShrivastava">More Projects by Ayansh Shrivastava</a>
+</p>
+
+<p align="center">
   <sub>Desktop-only download (no Stroke CLI or web app). Built with Tauri v2, Rust <code>portable-pty</code>, React 19, Tailwind v4, and vendored A2A Hub.</sub>
 </p>
 
