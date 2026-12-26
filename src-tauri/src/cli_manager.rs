@@ -532,9 +532,13 @@ pub fn upgrade_node_latest(app: &AppHandle) -> Result<RuntimeEnvironment, String
     }
     #[cfg(target_os = "linux")]
     {
-        return Err("On Linux, install the latest Node.js (24+) from https://nodejs.org or via your package manager / nvm.".into());
+        let _ = app;
+        Err("On Linux, install the latest Node.js (24+) from https://nodejs.org or via your package manager / nvm.".into())
     }
-    Ok(detect_environment())
+    #[cfg(not(target_os = "linux"))]
+    {
+        Ok(detect_environment())
+    }
 }
 
 /// Resolves the command line to launch a CLI inside a PTY, enforcing Freepi Node version minimum.

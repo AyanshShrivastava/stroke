@@ -136,7 +136,8 @@ pub async fn apply_a2a_port(
     if !(1024..=65535).contains(&new_port) {
         return Err("A2A port must be between 1024 and 65535.".into());
     }
-    let was_running = state.a2a.health_check(state.settings.lock().a2a_port).await;
+    let old_port = state.settings.lock().a2a_port;
+    let was_running = state.a2a.health_check(old_port).await;
     state.a2a.stop();
 
     let mut next = state.settings.lock().clone();
