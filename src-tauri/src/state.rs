@@ -21,12 +21,17 @@ pub struct StrokeSettings {
     pub setup_completed: bool,
 }
 
+pub fn default_workspace_dir() -> PathBuf {
+    let ws = dirs::home_dir()
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join("StrokeProjects");
+    let _ = std::fs::create_dir_all(&ws);
+    ws
+}
+
 impl Default for StrokeSettings {
     fn default() -> Self {
-        let default_ws = dirs::home_dir()
-            .unwrap_or_else(|| PathBuf::from("."))
-            .to_string_lossy()
-            .to_string();
+        let default_ws = default_workspace_dir().to_string_lossy().to_string();
         Self {
             workspace_dir: default_ws,
             a2a_port: 4310,
@@ -60,7 +65,14 @@ impl AppState {
     pub fn load_settings(app_data_dir: &PathBuf) -> StrokeSettings {
         let path = app_data_dir.join("settings.json");
         if let Ok(raw) = std::fs::read_to_string(path) {
-            if let Ok(parsed) = serde_json::from_str::<StrokeSettings>(&raw) {
+            if let Ok(mut parsed) = serde_json::from_str::<StrokeSettings>(&raw) {
+                // Upgrade bare home dir default from earlier versions so Freebuff never hits its folder picker
+                let home = dirs::home_dir().map(|p| p.to_string_lossy().to_string());
+                if parsed.workspace_dir.trim().is_empty()
+                    || home.as_deref() == Some(parsed.workspace_dir.trim_end_matches('/'))
+                {
+                    parsed.workspace_dir = default_workspace_dir().to_string_lossy().to_string();
+                }
                 return parsed;
             }
         }

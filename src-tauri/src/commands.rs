@@ -1,7 +1,8 @@
 use crate::a2a_manager::A2AStatus;
 use crate::api_keys::{load_api_keys, save_api_keys as persist_api_keys, status_from_keys, to_env_map, ApiKeysStatus};
 use crate::cli_manager::{
-    detect_environment, install_cli, upgrade_node_latest, CliStatus, RuntimeEnvironment,
+    clear_oauth_completed, detect_environment_with_auth, install_cli, logout_cli_silently,
+    mark_oauth_completed, upgrade_node_latest, CliStatus, RuntimeEnvironment,
 };
 use crate::mcp_sync::{
     ensure_a2a_mcp_registered, list_unified_mcp_servers, remove_mcp_all_clients,
@@ -35,17 +36,64 @@ pub fn save_settings(state: State<'_, AppState>, settings: StrokeSettings) -> Re
 }
 
 #[tauri::command]
-pub async fn check_environment() -> Result<RuntimeEnvironment, String> {
-    tauri::async_runtime::spawn_blocking(detect_environment)
+pub async fn check_environment(state: State<'_, AppState>) -> Result<RuntimeEnvironment, String> {
+    let app_data = state.app_data_dir.clone();
+    tauri::async_runtime::spawn_blocking(move || detect_environment_with_auth(Some(&app_data)))
         .await
         .map_err(|e| format!("Failed checking environment: {e}"))
 }
 
 #[tauri::command]
-pub async fn upgrade_node(app: AppHandle) -> Result<RuntimeEnvironment, String> {
-    tauri::async_runtime::spawn_blocking(move || upgrade_node_latest(&app))
+pub async fn upgrade_node(app: AppHandle, state: State<'_, AppState>) -> Result<RuntimeEnvironment, String> {
+    let app_data = state.app_data_dir.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        upgrade_node_latest(&app)?;
+        Ok::<RuntimeEnvironment, String>(detect_environment_with_auth(Some(&app_data)))
+    })
+    .await
+    .map_err(|e| format!("Node upgrade task failed: {e}"))?
+}
+
+/// Starts a brand-new OAuth sign-in flow for a CLI (clearing stale Stroke auth state & logging out where supported).
+#[tauri::command]
+pub async fn start_fresh_oauth(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    cli_id: String,
+) -> Result<PtySessionInfo, String> {
+    let app_data = state.app_data_dir.clone();
+    let cwd = state.settings.lock().workspace_dir.clone();
+    clear_oauth_completed(&app_data, &cli_id)?;
+
+    let cli_for_logout = cli_id.clone();
+    let _ = tauri::async_runtime::spawn_blocking(move || logout_cli_silently(&cli_for_logout)).await;
+
+    let extra_args: Vec<String> = match cli_id.as_str() {
+        "freebuff" => vec!["login".into()],
+        "opencode" => vec!["auth".into(), "login".into()],
+        "kilo" => vec!["account".into(), "login".into()],
+        _ => vec![],
+    };
+    let title = format!(
+        "{} Fresh OAuth Sign-In",
+        cli_id.chars().next().map(|c| c.to_ascii_uppercase()).unwrap_or('C').to_string()
+            + cli_id.get(1..).unwrap_or("")
+    );
+    state
+        .pty
+        .spawn_agent_pty(&app, &cli_id, &cwd, extra_args, Some(title))
+}
+
+#[tauri::command]
+pub async fn mark_cli_oauth_done(
+    state: State<'_, AppState>,
+    cli_id: String,
+) -> Result<RuntimeEnvironment, String> {
+    let app_data = state.app_data_dir.clone();
+    mark_oauth_completed(&app_data, &cli_id)?;
+    tauri::async_runtime::spawn_blocking(move || detect_environment_with_auth(Some(&app_data)))
         .await
-        .map_err(|e| format!("Node upgrade task failed: {e}"))?
+        .map_err(|e| format!("Failed refreshing environment: {e}"))
 }
 
 /// Installs a CLI package AND automatically syncs bundled skills (never MCP servers!).
@@ -56,8 +104,10 @@ pub async fn install_cli_tool(
     cli_id: String,
 ) -> Result<CliStatus, String> {
     let res_dir = state.resource_dir.clone();
+    let app_data = state.app_data_dir.clone();
     let auto_sync_skills = state.settings.lock().auto_sync_skills;
     let status = tauri::async_runtime::spawn_blocking(move || {
+        let _ = clear_oauth_completed(&app_data, &cli_id);
         let installed = install_cli(&app, &cli_id)?;
         if auto_sync_skills {
             let _ = sync_skills_to_all_clis(&res_dir);
@@ -71,17 +121,21 @@ pub async fn install_cli_tool(
 
 #[tauri::command]
 pub async fn bootstrap_stroke(app: AppHandle, state: State<'_, AppState>) -> Result<Value, String> {
-    // Require Freebuff before setup can complete (other 3 agents remain optional).
-    let env = tauri::async_runtime::spawn_blocking(detect_environment)
+    let app_data = state.app_data_dir.clone();
+    let app_data_check = app_data.clone();
+    // Require Freebuff installed AND authenticated via Stroke OAuth before completing setup.
+    let env = tauri::async_runtime::spawn_blocking(move || detect_environment_with_auth(Some(&app_data_check)))
         .await
         .map_err(|e| e.to_string())?;
-    let has_freebuff = env.clis.iter().any(|c| c.id == "freebuff" && c.installed);
-    if !has_freebuff {
+    let fb = env.clis.iter().find(|c| c.id == "freebuff");
+    if !fb.map(|c| c.installed).unwrap_or(false) {
         return Err("Please install Freebuff before completing setup (it is Stroke's primary agent).".into());
+    }
+    if !fb.map(|c| c.authenticated).unwrap_or(false) {
+        return Err("Please complete brand-new Freebuff OAuth sign-in before launching Stroke.".into());
     }
 
     let settings = state.settings.lock().clone();
-    let app_data = state.app_data_dir.clone();
     let res_dir = state.resource_dir.clone();
 
     let skills_report = if settings.auto_sync_skills {

@@ -1,8 +1,9 @@
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::OnceLock;
 use std::thread;
 use tauri::{AppHandle, Emitter};
 
@@ -34,6 +35,7 @@ pub struct CliStatus {
     pub role: String,
     pub description: String,
     pub installed: bool,
+    pub authenticated: bool,
     pub binary_path: Option<String>,
     pub version: Option<String>,
     pub config_path: String,
@@ -143,7 +145,7 @@ pub fn cli_specs() -> Vec<CliSpec> {
             role: "Architect & QA Verifier".into(),
             config_path: kilo_cfg,
             skills_path: kilo_skills,
-            login_command: vec!["kilo".into(), "auth".into()],
+            login_command: vec!["kilo".into(), "account".into(), "login".into()],
             docs_url: "https://kilo.ai".into(),
             fallback_npx: None,
         },
@@ -154,7 +156,63 @@ pub fn spec_by_id(id: &str) -> Option<CliSpec> {
     cli_specs().into_iter().find(|s| s.id == id)
 }
 
-/// Builds an augmented PATH string so GUI-launched apps find Homebrew, nvm, volta, fnm, mise, local node, and npm globals.
+/// Captures the user's real interactive login-shell PATH once so GUI-launched apps match Terminal.
+fn login_shell_path() -> Option<&'static str> {
+    static CACHED: OnceLock<Option<String>> = OnceLock::new();
+    CACHED
+        .get_or_init(|| {
+            #[cfg(target_os = "windows")]
+            {
+                return None;
+            }
+            #[cfg(not(target_os = "windows"))]
+            {
+                let shell = std::env::var("SHELL").unwrap_or_else(|_| {
+                    if Path::new("/bin/zsh").exists() {
+                        "/bin/zsh".to_string()
+                    } else {
+                        "/bin/bash".to_string()
+                    }
+                });
+                let output = Command::new(&shell)
+                    .args(["-ilc", "printf '%s' \"$PATH\""])
+                    .stdin(Stdio::null())
+                    .stderr(Stdio::null())
+                    .output()
+                    .ok()?;
+                if !output.status.success() {
+                    return None;
+                }
+                let raw = String::from_utf8_lossy(&output.stdout).trim().to_string();
+                let last_line = raw.lines().last().unwrap_or("").trim().to_string();
+                if last_line.contains('/') {
+                    Some(last_line)
+                } else {
+                    None
+                }
+            }
+        })
+        .as_deref()
+}
+
+fn push_opt_node_bins(root: &Path, push_dir: &mut impl FnMut(PathBuf)) {
+    let opt = root.join("opt");
+    if let Ok(entries) = std::fs::read_dir(opt) {
+        let mut node_dirs: Vec<PathBuf> = entries
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().starts_with("node"))
+            .map(|e| e.path().join("bin"))
+            .filter(|p| p.exists())
+            .collect();
+        node_dirs.sort();
+        node_dirs.reverse();
+        for p in node_dirs {
+            push_dir(p);
+        }
+    }
+}
+
+/// Builds an augmented PATH string so GUI-launched apps find Homebrew (including opt/node@*), nvm, fnm, volta, mise, asdf, nodenv, local node, and login shell PATH.
 pub fn augmented_path() -> String {
     let mut dirs: Vec<PathBuf> = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
@@ -166,6 +224,13 @@ pub fn augmented_path() -> String {
         }
     };
 
+    // Prefer the user's real login-shell PATH first so GUI apps match Terminal exactly
+    if let Some(shell_path) = login_shell_path() {
+        for p in std::env::split_paths(shell_path) {
+            push_dir(p);
+        }
+    }
+
     if let Some(current) = std::env::var_os("PATH") {
         for p in std::env::split_paths(&current) {
             push_dir(p);
@@ -175,42 +240,45 @@ pub fn augmented_path() -> String {
     let home = home_dir();
     #[cfg(not(target_os = "windows"))]
     {
+        // Homebrew keg-only node@22 / node@24 formulas first
+        for root in [PathBuf::from("/opt/homebrew"), PathBuf::from("/usr/local"), home.join("homebrew")] {
+            push_opt_node_bins(&root, &mut push_dir);
+            push_dir(root.join("bin"));
+        }
         for rel in [
             ".local/bin",
-            ".local/node/bin",
-            ".npm-global/bin",
             ".volta/bin",
             ".bun/bin",
             ".asdf/shims",
+            ".nodenv/shims",
             ".local/share/mise/shims",
+            ".npm-global/bin",
+            ".local/node/bin",
             ".opencode/bin",
         ] {
             push_dir(home.join(rel));
         }
-        let nvm_versions = home.join(".nvm/versions/node");
-        if let Ok(entries) = std::fs::read_dir(nvm_versions) {
-            let mut vers: Vec<PathBuf> = entries
-                .flatten()
-                .map(|e| e.path().join("bin"))
-                .filter(|p| p.exists())
-                .collect();
-            vers.sort();
-            vers.reverse();
-            for p in vers {
-                push_dir(p);
+        for base in [
+            home.join(".nvm/versions/node"),
+            home.join(".fnm/node-versions"),
+            home.join(".local/share/fnm/node-versions"),
+        ] {
+            if let Ok(entries) = std::fs::read_dir(base) {
+                let mut vers: Vec<PathBuf> = entries
+                    .flatten()
+                    .flat_map(|e| vec![e.path().join("bin"), e.path().join("installation/bin")])
+                    .filter(|p| p.exists())
+                    .collect();
+                vers.sort();
+                vers.reverse();
+                for p in vers {
+                    push_dir(p);
+                }
             }
         }
-        for abs in [
-            "/opt/homebrew/bin",
-            "/usr/local/bin",
-            "/usr/bin",
-            "/bin",
-            "/usr/sbin",
-            "/sbin",
-        ] {
+        for abs in ["/usr/bin", "/bin", "/usr/sbin", "/sbin"] {
             push_dir(PathBuf::from(abs));
         }
-        push_dir(home.join("homebrew/bin"));
     }
 
     #[cfg(target_os = "windows")]
@@ -221,6 +289,7 @@ pub fn augmented_path() -> String {
         if let Ok(local) = std::env::var("LOCALAPPDATA") {
             push_dir(PathBuf::from(&local).join("Programs").join("nodejs"));
             push_dir(PathBuf::from(&local).join("Volta").join("bin"));
+            push_dir(PathBuf::from(&local).join("fnm_multishells"));
         }
         push_dir(home.join(".volta").join("bin"));
         push_dir(PathBuf::from(r"C:\Program Files\nodejs"));
@@ -233,22 +302,103 @@ pub fn augmented_path() -> String {
         .to_string()
 }
 
-pub fn find_binary(name: &str) -> Option<PathBuf> {
+pub fn find_all_binaries(name: &str) -> Vec<PathBuf> {
     let path_var = augmented_path();
     #[cfg(target_os = "windows")]
     let exts = vec![".cmd", ".exe", ".bat", ""];
     #[cfg(not(target_os = "windows"))]
     let exts = vec![""];
 
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
     for dir in std::env::split_paths(&path_var) {
         for ext in &exts {
             let candidate = dir.join(format!("{name}{ext}"));
-            if is_executable(&candidate) {
-                return Some(candidate);
+            if is_executable(&candidate) && seen.insert(candidate.to_string_lossy().to_string()) {
+                out.push(candidate);
             }
         }
     }
-    None
+    out
+}
+
+pub fn select_highest_semver(candidates: Vec<(PathBuf, Option<String>)>) -> Option<(PathBuf, Option<String>)> {
+    candidates.into_iter().max_by(|a, b| {
+        let va = a.1.as_deref().and_then(parse_node_semver).unwrap_or((0, 0, 0));
+        let vb = b.1.as_deref().and_then(parse_node_semver).unwrap_or((0, 0, 0));
+        va.cmp(&vb)
+    })
+}
+
+pub fn find_best_node() -> Option<(PathBuf, Option<String>)> {
+    let candidates: Vec<(PathBuf, Option<String>)> = find_all_binaries("node")
+        .into_iter()
+        .map(|p| {
+            let v = read_version(&p, &["--version"]);
+            (p, v)
+        })
+        .collect();
+    select_highest_semver(candidates)
+}
+
+pub fn find_binary(name: &str) -> Option<PathBuf> {
+    find_all_binaries(name).into_iter().next()
+}
+
+// ---------- Per-CLI Fresh OAuth State (tracked explicitly by Stroke) ----------
+
+fn oauth_state_path(app_data_dir: &Path) -> PathBuf {
+    app_data_dir.join("oauth-state.json")
+}
+
+pub fn load_oauth_state(app_data_dir: &Path) -> BTreeMap<String, String> {
+    let path = oauth_state_path(app_data_dir);
+    if let Ok(raw) = std::fs::read_to_string(path) {
+        if let Ok(parsed) = serde_json::from_str::<BTreeMap<String, String>>(&raw) {
+            return parsed;
+        }
+    }
+    BTreeMap::new()
+}
+
+pub fn mark_oauth_completed(app_data_dir: &Path, cli_id: &str) -> Result<(), String> {
+    std::fs::create_dir_all(app_data_dir)
+        .map_err(|e| format!("Failed creating app data dir: {e}"))?;
+    let mut map = load_oauth_state(app_data_dir);
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs().to_string())
+        .unwrap_or_else(|_| "1".into());
+    map.insert(cli_id.to_string(), stamp);
+    let json = serde_json::to_string_pretty(&map).map_err(|e| e.to_string())?;
+    std::fs::write(oauth_state_path(app_data_dir), json).map_err(|e| e.to_string())
+}
+
+pub fn clear_oauth_completed(app_data_dir: &Path, cli_id: &str) -> Result<(), String> {
+    let mut map = load_oauth_state(app_data_dir);
+    map.remove(cli_id);
+    std::fs::create_dir_all(app_data_dir)
+        .map_err(|e| format!("Failed creating app data dir: {e}"))?;
+    let json = serde_json::to_string_pretty(&map).map_err(|e| e.to_string())?;
+    std::fs::write(oauth_state_path(app_data_dir), json).map_err(|e| e.to_string())
+}
+
+/// Logs out of any stale session (where supported) so the next OAuth run is brand new.
+pub fn logout_cli_silently(cli_id: &str) {
+    let args: &[&str] = match cli_id {
+        "opencode" => &["auth", "logout"],
+        "kilo" => &["account", "logout"],
+        _ => return,
+    };
+    if let Some(bin) = find_binary(cli_id) {
+        let _ = Command::new(bin)
+            .args(args)
+            .env("PATH", augmented_path())
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
 }
 
 #[cfg(unix)]
@@ -282,18 +432,22 @@ fn read_version(bin: &Path, args: &[&str]) -> Option<String> {
     Some(if line.len() > 64 { line[..64].to_string() } else { line })
 }
 
-pub fn detect_environment() -> RuntimeEnvironment {
-    let node_bin = find_binary("node");
+pub fn detect_environment_with_auth(app_data_dir: Option<&Path>) -> RuntimeEnvironment {
+    let best_node = find_best_node();
+    let (node_bin, node_version) = match best_node {
+        Some((p, v)) => (Some(p), v),
+        None => (None, None),
+    };
     let npm_bin = find_binary("npm");
     let npx_bin = find_binary("npx");
     let git_bin = find_binary("git");
     let brew_bin = find_binary("brew");
     let winget_bin = find_binary("winget");
 
-    let node_version = node_bin.as_deref().and_then(|p| read_version(p, &["--version"]));
     let npm_version = npm_bin.as_deref().and_then(|p| read_version(p, &["--version"]));
     let node_meets_freepi = meets_version(node_version.as_deref(), FREEPI_MIN_NODE);
     let node_is_latest_lts = meets_version(node_version.as_deref(), (RECOMMENDED_NODE_MAJOR, 0, 0));
+    let oauth_map = app_data_dir.map(load_oauth_state).unwrap_or_default();
 
     let clis = cli_specs()
         .into_iter()
@@ -301,6 +455,7 @@ pub fn detect_environment() -> RuntimeEnvironment {
             let found = spec.binary_names.iter().find_map(|b| find_binary(b));
             let version = found.as_deref().and_then(|p| read_version(p, &["--version"]));
             let is_freepi = spec.id == "freepi";
+            let authenticated = found.is_some() && oauth_map.contains_key(&spec.id);
             CliStatus {
                 id: spec.id,
                 name: spec.name,
@@ -308,6 +463,7 @@ pub fn detect_environment() -> RuntimeEnvironment {
                 role: spec.role,
                 description: spec.description,
                 installed: found.is_some(),
+                authenticated,
                 binary_path: found.map(|p| p.to_string_lossy().to_string()),
                 version,
                 config_path: spec.config_path,
@@ -564,6 +720,10 @@ pub fn resolve_cli_launch(cli_id: &str) -> Result<(String, Vec<String>), String>
     Err(format!("{} is not installed yet. Install {} first.", spec.name, spec.npm_package))
 }
 
+pub fn detect_environment() -> RuntimeEnvironment {
+    detect_environment_with_auth(None)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -576,5 +736,15 @@ mod tests {
         assert!(!meets_version(Some("v22.14.9"), FREEPI_MIN_NODE));
         assert!(meets_version(Some("v22.15.0"), FREEPI_MIN_NODE));
         assert!(meets_version(Some("v24.2.0"), FREEPI_MIN_NODE));
+    }
+
+    #[test]
+    fn picks_highest_semver_node_across_multiple_installs() {
+        let picked = select_highest_semver(vec![
+            (PathBuf::from("/Users/a/.local/node/bin/node"), Some("v20.18.0".into())),
+            (PathBuf::from("/Users/a/homebrew/opt/node@22/bin/node"), Some("v22.24.0".into())),
+            (PathBuf::from("/usr/local/bin/node"), Some("v18.20.0".into())),
+        ]);
+        assert_eq!(picked.unwrap().1.as_deref(), Some("v22.24.0"));
     }
 }

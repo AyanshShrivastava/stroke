@@ -72,6 +72,8 @@ interface SettingsViewProps {
   onRefreshEnv: () => Promise<void>;
   onUpgradeNode: () => Promise<void>;
   onInstallCli: (cliId: string) => Promise<void>;
+  onStartFreshOauth: (agentId: AgentId) => Promise<void>;
+  onMarkOauthDone: (agentId: AgentId) => Promise<void>;
   onLaunchAgent: (agentId: AgentId, popOut: boolean, loginMode?: boolean) => Promise<void>;
   onSpawnShell: () => Promise<void>;
   onKillPty: (id: string) => Promise<void>;
@@ -130,6 +132,8 @@ export default function SettingsView(props: SettingsViewProps) {
     onRefreshEnv,
     onUpgradeNode,
     onInstallCli,
+    onStartFreshOauth,
+    onMarkOauthDone,
     onLaunchAgent,
     onSpawnShell,
     onKillPty,
@@ -303,7 +307,7 @@ export default function SettingsView(props: SettingsViewProps) {
                       <h3 className="font-display text-sm font-semibold">Node.js Runtime</h3>
                       <p className="mt-0.5 text-[11px] text-[var(--stroke-ink-muted)]">
                         {env?.nodeInstalled
-                          ? `${env.nodeVersion ?? "Detected"} · npm ${env.npmVersion ?? "ready"} · ${env.nodeMeetsFreepi ? "Compatible with all 4 CLIs" : "Upgrade required for Freepi (22.15+)"}`
+                          ? `${env.nodeVersion ?? "Detected"} · npm ${env.npmVersion ?? "ready"} · ${env.nodeMeetsFreepi ? "Compatible with all 4 CLIs" : "Upgrade required for Freepi (22.15+)"}${env.nodePath ? ` (${env.nodePath})` : ""}`
                           : "Not detected — required for all CLIs and A2A Hub."}
                       </p>
                     </div>
@@ -596,6 +600,8 @@ export default function SettingsView(props: SettingsViewProps) {
             onUpgradeNode={onUpgradeNode}
             onRefreshEnv={onRefreshEnv}
             onInstallCli={onInstallCli}
+            onStartFreshOauth={onStartFreshOauth}
+            onMarkOauthDone={onMarkOauthDone}
             onLaunchAgent={onLaunchAgent}
             onPopOutSession={onPopOutSession}
           />
@@ -810,7 +816,7 @@ export default function SettingsView(props: SettingsViewProps) {
                       <div className="text-sm font-semibold">
                         {updateInfo?.updateAvailable
                           ? `Stroke v${updateInfo.latestVersion} is available`
-                          : `Stroke v${updateInfo?.currentVersion ?? "1.1.2"}`}
+                          : `Stroke v${updateInfo?.currentVersion ?? "1.1.3"}`}
                       </div>
                       <p className="mt-1 text-xs text-[var(--stroke-ink-muted)]">
                         {updateInfo?.updateAvailable
@@ -925,7 +931,7 @@ export default function SettingsView(props: SettingsViewProps) {
                       </p>
                     </div>
                     <span className="shrink-0 rounded-full border border-[var(--stroke-border)] px-2.5 py-0.5 font-mono text-[10.5px] text-[var(--stroke-ink-muted)]">
-                      v{updateInfo?.currentVersion ?? "1.1.2"}
+                      v{updateInfo?.currentVersion ?? "1.1.3"}
                     </span>
                   </div>
 

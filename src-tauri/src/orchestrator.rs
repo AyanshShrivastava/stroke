@@ -109,22 +109,59 @@ impl Orchestrator {
         lines.join("\n")
     }
 
-    fn clean_chunk(ansi_re: &Regex, raw: &str) -> String {
-        let stripped = ansi_re.replace_all(raw, "");
-        stripped
-            .replace('\r', "\n")
+    fn sanitize_terminal_stream(raw: &str) -> String {
+        // Run all escape-stripping on the FULL accumulated stream so split chunks never leak fragments.
+        let osc_re = Regex::new(r"\x1B\][^\x07\x1B]*(?:\x07|\x1B\\)").unwrap();
+        let dcs_re = Regex::new(r"\x1B[P_^][\s\S]*?(?:\x1B\\|\x07)").unwrap();
+        let csi_re = Regex::new(r"\x1B\[[0-?]*[ -/]*[@-~]").unwrap();
+        let esc_re = Regex::new(r"\x1B[@-Z\\-_]").unwrap();
+        // OpenTUI / Kitty / iTerm2 leaked queries when ESC/BEL are split or echoed by PTY
+        let opentui_re = Regex::new(
+            r"(?i)(?:10;\?|11;\?|12;\?|99;i=opentui[^\s\n]*|1337;Capabilities[^\s\n]*|opentui-notifications[^\s\n]*|\d+;w=\d+;\s*\d+;s=\d+;)"
+        ).unwrap();
+        // Orphaned CSI SGR / cursor sequences missing their leading ESC byte
+        let orphan_sgr_re = Regex::new(r"(?:\[|\?|\u{FFFD})?(?:[0-9]{1,3};){1,6}[0-9]{0,3}[mKHJABCDEFGsu]").unwrap();
+        let orphan_tail_re = Regex::new(r"(?:^|[\s;])(?:[0-9]{1,3};){1,4}[0-9]{1,3}m").unwrap();
+        let box_art_re = Regex::new(r"[█▀▄▌▐░▒▓─│┌┐└┘├┤┬┴┼╭╮╯╰═║╔╗╚╝━┃📁📂]+").unwrap();
+
+        let s = osc_re.replace_all(raw, "");
+        let s = dcs_re.replace_all(&s, "");
+        let s = csi_re.replace_all(&s, "");
+        let s = esc_re.replace_all(&s, "");
+        let s = opentui_re.replace_all(&s, "");
+        let s = orphan_sgr_re.replace_all(&s, " ");
+        let s = orphan_tail_re.replace_all(&s, " ");
+        let s = box_art_re.replace_all(&s, " ");
+
+        s.replace('\r', "\n")
+            .chars()
+            .filter(|c| *c == '\n' || *c == '\t' || !c.is_control())
+            .collect::<String>()
             .lines()
-            .map(|l| l.trim_end())
-            .filter(|l| !l.trim().is_empty())
+            .map(|l| l.split_whitespace().collect::<Vec<_>>().join(" "))
+            .filter(|l| !l.is_empty())
             .collect::<Vec<_>>()
             .join("\n")
     }
 
+    fn is_directory_picker(cleaned: &str) -> bool {
+        let lower = cleaned.to_lowercase();
+        lower.contains("navigate to your project folder")
+            || lower.contains("select project directory")
+    }
+
     fn extract_readable_response(cleaned: &str, prompt: &str, spinner_re: &Regex) -> String {
         let prompt_head = prompt.trim().lines().next().unwrap_or("").trim();
-        let noise_prefixes = [
-            "╭", "╰", "│", "┌", "└", "─", "═", "┃", "▀", "▄", "█",
-            "Ask Freebuff", "Type a message", "Press Ctrl", "ctrl+c", "SHIFT+TAB",
+        let noise_substrings = [
+            "ask freebuff",
+            "type a message",
+            "press ctrl",
+            "ctrl+c",
+            "shift+tab",
+            "navigate to your project folder",
+            "select project directory",
+            "opentui-notifications",
+            "capabilities66",
         ];
         let lines: Vec<&str> = cleaned
             .lines()
@@ -133,17 +170,23 @@ impl Orchestrator {
                 if l.is_empty() {
                     return false;
                 }
-                if !prompt_head.is_empty() && l.contains(prompt_head) && l.len() < prompt_head.len() + 30 {
+                let lower = l.to_lowercase();
+                if noise_substrings.iter().any(|n| lower.contains(n)) {
+                    return false;
+                }
+                if !prompt_head.is_empty() && lower.contains(&prompt_head.to_lowercase()) && l.len() < prompt_head.len() + 30 {
                     return false;
                 }
                 if spinner_re.is_match(l) && l.len() < 40 {
                     return false;
                 }
-                if noise_prefixes.iter().any(|p| l.starts_with(p)) {
+                // Drop orphaned numeric/punctuation fragments (e.g. "9m", "35;39m", "31H|", "5;39m", "| Open |")
+                if l == "| Open |" || l == "Open" {
                     return false;
                 }
-                // Filter pure box-drawing divider lines
-                if l.chars().all(|c| "─═━-_|+•· ".contains(c)) {
+                let alpha_count = l.chars().filter(|c| c.is_ascii_alphabetic()).count();
+                let total = l.chars().count();
+                if total >= 2 && (alpha_count == 0 || (alpha_count * 100 / total) < 35) {
                     return false;
                 }
                 true
@@ -160,7 +203,6 @@ impl Orchestrator {
         let joined = dedup.join("\n");
         if joined.len() > 16000 {
             let start = joined.len() - 16000;
-            // Ensure UTF-8 boundary
             let safe_start = joined.char_indices().find(|(i, _)| *i >= start).map(|(i, _)| i).unwrap_or(0);
             joined[safe_start..].to_string()
         } else {
@@ -221,12 +263,23 @@ impl Orchestrator {
             _ => Self::is_likely_complex(&prompt, &attachments),
         };
 
-        // Ensure Freebuff PTY is running in active workspace
+        // Ensure Freebuff PTY runs in a real project directory (never bare ~) so it skips the folder picker
+        let effective_cwd = {
+            let home = dirs::home_dir().map(|p| p.to_string_lossy().to_string());
+            if cwd.trim().is_empty() || home.as_deref() == Some(cwd.trim_end_matches('/')) {
+                let fallback = crate::state::default_workspace_dir();
+                fallback.to_string_lossy().to_string()
+            } else {
+                cwd
+            }
+        };
+
         let fb_pty = match pty.find_running_agent("freebuff") {
             Some(existing) => existing,
-            None => match pty.spawn_agent_pty(&app, "freebuff", &cwd, vec![], Some("Freebuff".into())) {
+            None => match pty.spawn_agent_pty(&app, "freebuff", &effective_cwd, vec![], Some("Freebuff".into())) {
                 Ok(spawned) => {
-                    tokio::time::sleep(Duration::from_millis(1000)).await;
+                    // Wait for OpenTUI startup queries to finish before writing the prompt
+                    tokio::time::sleep(Duration::from_millis(2400)).await;
                     spawned
                 }
                 Err(e) => {
@@ -249,7 +302,7 @@ impl Orchestrator {
                         "/api/charter",
                         serde_json::json!({
                             "goal": prompt,
-                            "targetWorkspace": cwd,
+                            "targetWorkspace": effective_cwd,
                             "updatedBy": "stroke"
                         }),
                     )
@@ -274,7 +327,7 @@ impl Orchestrator {
             ] {
                 let info = match pty.find_running_agent(aid) {
                     Some(i) => Ok(i),
-                    None => pty.spawn_agent_pty(&app, aid, &cwd, vec![], None),
+                    None => pty.spawn_agent_pty(&app, aid, &effective_cwd, vec![], None),
                 };
                 if let Ok(i) = info {
                     tokio::time::sleep(Duration::from_millis(350)).await;
@@ -324,7 +377,7 @@ impl Orchestrator {
             },
         );
 
-        let ansi_re = self.ansi_re.clone();
+        let _ = &self.ansi_re;
         let spinner_re = self.spinner_re.clone();
         let fb_id = fb_pty.id.clone();
         let msg_id = message_id.clone();
@@ -334,8 +387,9 @@ impl Orchestrator {
         let agents_owned = active_agents.clone();
 
         tauri::async_runtime::spawn(async move {
-            let mut raw_collected = String::new();
+            let mut raw_stream = String::new();
             let mut auth_required = false;
+            let mut folder_picker_blocked = false;
             let mut cancelled = false;
             let mut saw_substantive_output = false;
             let mut quiet_seconds = 0u64;
@@ -350,7 +404,6 @@ impl Orchestrator {
                 if tokio::time::Instant::now() >= hard_deadline {
                     break;
                 }
-                // Check if Freebuff process exited
                 if pty_clone.find_running_agent("freebuff").map(|s| s.id) != Some(fb_id.clone())
                     && saw_substantive_output
                 {
@@ -360,17 +413,28 @@ impl Orchestrator {
                 match tokio::time::timeout(Duration::from_secs(1), rx.recv()).await {
                     Ok(Ok((id, _agent, chunk))) if id == fb_id => {
                         quiet_seconds = 0;
-                        let cleaned = Self::clean_chunk(&ansi_re, &chunk);
-                        if cleaned.is_empty() {
-                            continue;
+                        raw_stream.push_str(&chunk);
+                        if raw_stream.len() > 256 * 1024 {
+                            let start = raw_stream.len() - 256 * 1024;
+                            let safe = raw_stream
+                                .char_indices()
+                                .find(|(i, _)| *i >= start)
+                                .map(|(i, _)| i)
+                                .unwrap_or(0);
+                            raw_stream = raw_stream[safe..].to_string();
                         }
-                        if spinner_re.is_match(&cleaned) {
+
+                        if spinner_re.is_match(&chunk) {
                             last_spinner_at = tokio::time::Instant::now();
                         }
-                        raw_collected.push('\n');
-                        raw_collected.push_str(&cleaned);
 
-                        let lower = raw_collected.to_lowercase();
+                        // Sanitize the FULL accumulated stream so split escape codes never leak!
+                        let sanitized = Self::sanitize_terminal_stream(&raw_stream);
+                        if sanitized.is_empty() {
+                            continue;
+                        }
+
+                        let lower = sanitized.to_lowercase();
                         if !saw_substantive_output
                             && (lower.contains("freebuff login")
                                 || lower.contains("device code")
@@ -385,8 +449,8 @@ impl Orchestrator {
                                     agent_id: "freebuff".into(),
                                     active_agents: agents_owned.clone(),
                                     a2a_active,
-                                    text: "Freebuff needs one-time OAuth sign-in before it can reply. Click **Complete Freebuff Sign-In** below, finish login in the browser/window, and resend your prompt.".into(),
-                                    raw_activity: cleaned,
+                                    text: "Freebuff needs a brand-new OAuth sign-in before it can reply. Click **Complete Freebuff Sign-In** below, finish login in your browser/terminal, and resend your prompt.".into(),
+                                    raw_activity: sanitized.chars().rev().take(2400).collect::<String>().chars().rev().collect(),
                                     mode: if escalated { "team".into() } else { "simple".into() },
                                     escalated,
                                     auth_required: true,
@@ -397,7 +461,28 @@ impl Orchestrator {
                             break;
                         }
 
-                        let readable = Self::extract_readable_response(&raw_collected, &prompt_owned, &spinner_re);
+                        if !saw_substantive_output && Self::is_directory_picker(&sanitized) {
+                            folder_picker_blocked = true;
+                            let _ = app_clone.emit(
+                                "chat:stream",
+                                ChatStreamEvent {
+                                    message_id: msg_id.clone(),
+                                    agent_id: "freebuff".into(),
+                                    active_agents: agents_owned.clone(),
+                                    a2a_active,
+                                    text: "Freebuff opened its interactive project folder picker instead of answering. Add a dedicated project folder via **+** next to **Projects** in the sidebar, or open the Freebuff window to pick a folder once.".into(),
+                                    raw_activity: sanitized.chars().rev().take(2400).collect::<String>().chars().rev().collect(),
+                                    mode: if escalated { "team".into() } else { "simple".into() },
+                                    escalated,
+                                    auth_required: false,
+                                    cancelled: false,
+                                    done: true,
+                                },
+                            );
+                            break;
+                        }
+
+                        let readable = Self::extract_readable_response(&sanitized, &prompt_owned, &spinner_re);
                         if readable.len() > 24 {
                             saw_substantive_output = true;
                         }
@@ -410,7 +495,7 @@ impl Orchestrator {
                                 active_agents: agents_owned.clone(),
                                 a2a_active,
                                 text: readable,
-                                raw_activity: raw_collected.chars().rev().take(2400).collect::<String>().chars().rev().collect(),
+                                raw_activity: sanitized.chars().rev().take(2400).collect::<String>().chars().rev().collect(),
                                 mode: if escalated { "team".into() } else { "simple".into() },
                                 escalated,
                                 auth_required: false,
@@ -419,9 +504,8 @@ impl Orchestrator {
                             },
                         );
 
-                        // Turn ends cleanly when prompt returns AFTER substantive response & spinner stopped
                         if saw_substantive_output
-                            && Self::looks_like_prompt_return(&cleaned)
+                            && Self::looks_like_prompt_return(&sanitized)
                             && last_spinner_at.elapsed() >= Duration::from_secs(3)
                         {
                             break;
@@ -429,13 +513,11 @@ impl Orchestrator {
                     }
                     Ok(Ok(_)) => {}
                     Ok(Err(RecvError::Lagged(_))) => {
-                        // Never abort turn on broadcast lag — keep observing!
                         continue;
                     }
                     Ok(Err(RecvError::Closed)) => break,
                     Err(_) => {
                         quiet_seconds += 1;
-                        // Only conclude on silence AFTER substantive output AND prolonged inactivity with no spinner
                         if saw_substantive_output
                             && quiet_seconds >= POST_RESPONSE_IDLE_SECS
                             && last_spinner_at.elapsed() >= Duration::from_secs(POST_RESPONSE_IDLE_SECS)
@@ -446,8 +528,9 @@ impl Orchestrator {
                 }
             }
 
-            if !auth_required {
-                let readable = Self::extract_readable_response(&raw_collected, &prompt_owned, &spinner_re);
+            if !auth_required && !folder_picker_blocked {
+                let sanitized = Self::sanitize_terminal_stream(&raw_stream);
+                let readable = Self::extract_readable_response(&sanitized, &prompt_owned, &spinner_re);
                 let final_text = if cancelled {
                     if readable.is_empty() {
                         "Stopped.".into()
@@ -458,11 +541,11 @@ impl Orchestrator {
                     readable
                 } else if escalated {
                     format!(
-                        "Team collaboration started across {}. Check live progress in Swarm Board or expand Live activity.",
+                        "Team collaboration started across {}. Check live progress in Swarm Board or expand Activity.",
                         agents_owned.join(", ")
                     )
                 } else {
-                    "Finished waiting on Freebuff without readable text output. Open Live Session if Freebuff is waiting for approval.".into()
+                    "Freebuff didn't return clean text output. Open its window (Settings → Terminals) to check if it's waiting for OAuth or a prompt.".into()
                 };
 
                 let _ = app_clone.emit(
@@ -473,7 +556,7 @@ impl Orchestrator {
                         active_agents: agents_owned,
                         a2a_active,
                         text: final_text,
-                        raw_activity: raw_collected.chars().rev().take(3200).collect::<String>().chars().rev().collect(),
+                        raw_activity: sanitized.chars().rev().take(3200).collect::<String>().chars().rev().collect(),
                         mode: if escalated { "team".into() } else { "simple".into() },
                         escalated,
                         auth_required: false,
@@ -516,5 +599,15 @@ mod tests {
                 preview_data_url: None,
             }]
         ));
+    }
+
+    #[test]
+    fn sanitizes_opentui_escapes_and_detects_folder_picker() {
+        let noisy = "10;?11;?99;i=opentui-notifications:p=?;1337;Capabilities66;w=1; 66;s=2;\n\x1b[38;2;241;245;249m████\nNavigate to your project folder and press Open.\n[48;2;32;35;39m Select project directory...\n";
+        let sanitized = Orchestrator::sanitize_terminal_stream(noisy);
+        assert!(!sanitized.contains("opentui-notifications"));
+        assert!(!sanitized.contains("241;245;249m"));
+        assert!(!sanitized.contains("████"));
+        assert!(Orchestrator::is_directory_picker(&sanitized));
     }
 }

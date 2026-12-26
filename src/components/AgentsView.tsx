@@ -21,6 +21,8 @@ interface AgentsViewProps {
   onUpgradeNode: () => Promise<void>;
   onRefreshEnv: () => Promise<void>;
   onInstallCli: (cliId: string) => Promise<void>;
+  onStartFreshOauth: (agentId: AgentId) => Promise<void>;
+  onMarkOauthDone: (agentId: AgentId) => Promise<void>;
   onLaunchAgent: (agentId: AgentId, popOut: boolean, loginMode?: boolean) => Promise<void>;
   onPopOutSession: (session: PtySessionInfo) => Promise<void>;
 }
@@ -39,6 +41,8 @@ export default function AgentsView({
   onUpgradeNode,
   onRefreshEnv,
   onInstallCli,
+  onStartFreshOauth,
+  onMarkOauthDone,
   onLaunchAgent,
   onPopOutSession,
 }: AgentsViewProps) {
@@ -185,9 +189,13 @@ export default function AgentsView({
                       <div className="flex justify-between gap-2">
                         <span>Status</span>
                         <span className="text-zinc-900 dark:text-zinc-200">
-                          {cli.installed ? (
+                          {cli.installed && cli.authenticated ? (
                             <span className="inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-400">
-                              <CheckCircle2 className="h-3 w-3" /> {cli.version ?? "Installed"}
+                              <CheckCircle2 className="h-3 w-3" /> Ready ({cli.version ?? "Signed in"})
+                            </span>
+                          ) : cli.installed ? (
+                            <span className="inline-flex items-center gap-1 text-amber-500">
+                              <KeyRound className="h-3 w-3" /> Needs OAuth ({cli.version ?? "Installed"})
                             </span>
                           ) : cli.hasNpxFallback ? (
                             "npx fallback ready"
@@ -257,12 +265,22 @@ export default function AgentsView({
                         <button
                           type="button"
                           disabled={blockedByNode}
-                          onClick={() => void onLaunchAgent(agentId, true, true)}
+                          onClick={() => void onStartFreshOauth(agentId)}
                           className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--stroke-border)] px-2.5 text-xs font-medium text-[var(--stroke-ink-muted)] hover:bg-zinc-100 hover:text-zinc-900 disabled:opacity-50 dark:hover:bg-white/[0.06] dark:hover:text-white cursor-pointer"
                         >
                           <KeyRound className="h-3.5 w-3.5" />
-                          <span>OAuth</span>
+                          <span>{cli.authenticated ? "Re-Auth" : "Fresh OAuth"}</span>
                         </button>
+                        {!cli.authenticated && (
+                          <button
+                            type="button"
+                            onClick={() => void onMarkOauthDone(agentId)}
+                            className="inline-flex h-8 items-center gap-1 rounded-lg bg-emerald-600 px-2.5 text-xs font-medium text-white hover:bg-emerald-500 cursor-pointer"
+                          >
+                            <CheckCircle2 className="h-3.5 w-3.5" />
+                            <span>Mark Signed In</span>
+                          </button>
+                        )}
                       </>
                     )}
                   </div>

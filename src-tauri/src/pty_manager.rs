@@ -105,6 +105,15 @@ impl PtyManager {
         title: Option<String>,
     ) -> Result<PtySessionInfo, String> {
         let (program, mut args) = resolve_cli_launch(agent_id)?;
+        let is_subcmd = extra_args
+            .first()
+            .map(|a| matches!(a.as_str(), "login" | "doctor" | "auth" | "account"))
+            .unwrap_or(false);
+        // Always pass --cwd to Freebuff during interactive work so it skips the folder picker
+        if agent_id == "freebuff" && !is_subcmd && !cwd.trim().is_empty() && Path::new(cwd).is_dir() {
+            args.push("--cwd".into());
+            args.push(cwd.to_string());
+        }
         args.extend(extra_args);
         let display_title = title.unwrap_or_else(|| match agent_id {
             "freebuff" => "Freebuff".into(),

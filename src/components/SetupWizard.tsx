@@ -28,6 +28,7 @@ interface SetupWizardProps {
   onRefreshEnv: () => Promise<void>;
   onSaveApiKeys: (input: { falApiKey?: string; elevenlabsApiKey?: string }) => Promise<void>;
   onOpenCliOauth: (agentId: AgentId) => Promise<void>;
+  onMarkOauthDone: (agentId: AgentId) => Promise<void>;
   onComplete: () => Promise<void>;
 }
 
@@ -39,9 +40,11 @@ export default function SetupWizard({
   onRefreshEnv,
   onSaveApiKeys,
   onOpenCliOauth,
+  onMarkOauthDone,
   onComplete,
 }: SetupWizardProps) {
   const [installingId, setInstallingId] = useState<string | null>(null);
+  const [oauthStarted, setOauthStarted] = useState<Record<string, boolean>>({});
   const [bootstrapping, setBootstrapping] = useState(false);
   const [logs, setLogs] = useState<InstallLogEvent[]>([]);
   const [showLogs, setShowLogs] = useState(false);
@@ -76,7 +79,8 @@ export default function SetupWizard({
     try {
       await strokeApi.installCliTool(cliId);
       await onRefreshEnv();
-      // Automatically open interactive OAuth / sign-in window so the CLI actually works
+      // Automatically open brand-new OAuth sign-in window so the CLI actually works
+      setOauthStarted((prev) => ({ ...prev, [cliId]: true }));
       await onOpenCliOauth(cliId);
     } catch (err) {
       setError(String(err));
@@ -145,7 +149,9 @@ export default function SetupWizard({
     }
   };
 
-  const freebuffReady = Boolean(env?.clis.some((c) => c.id === "freebuff" && c.installed));
+  const freebuff = env?.clis.find((c) => c.id === "freebuff");
+  const freebuffInstalled = Boolean(freebuff?.installed);
+  const freebuffReady = Boolean(freebuff?.installed && freebuff?.authenticated);
   const allInstalled = env ? env.clis.every((c) => c.installed) : false;
   const canAutoUpgradeNode = Boolean(env?.brewInstalled || env?.wingetInstalled);
 
@@ -187,9 +193,9 @@ export default function SetupWizard({
               </div>
               <div className="text-[var(--stroke-ink-muted)]">
                 {env?.nodeMeetsFreepi
-                  ? `npm ${env.npmVersion ?? "ready"} · ${env.nodeIsLatestLts ? "Node 24+ LTS ready" : "Meets Freepi 22.15+ minimum"}`
+                  ? `npm ${env.npmVersion ?? "ready"} · ${env.nodeIsLatestLts ? "Node 24+ LTS" : "Meets 22.15+ min"}${env.nodePath ? ` · ${env.nodePath}` : ""}`
                   : env?.nodeInstalled
-                    ? "Freepi requires Node.js 22.15+ (Node 24 LTS recommended)."
+                    ? `Freepi requires Node.js 22.15+ (found ${env.nodeVersion}).`
                     : "Required to install CLIs and run the A2A Hub."}
               </div>
             </div>
@@ -252,11 +258,52 @@ export default function SetupWizard({
                       </p>
                     )}
                   </div>
-                  {cli.installed ? (
-                    <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-500/12 px-2 py-0.5 text-[10px] font-medium text-emerald-600 dark:text-emerald-400">
-                      <CheckCircle2 className="h-3 w-3" />
-                      Ready
-                    </span>
+                  {cli.installed && cli.authenticated ? (
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/12 px-2 py-0.5 text-[10px] font-medium text-emerald-600 dark:text-emerald-400">
+                        <CheckCircle2 className="h-3 w-3" />
+                        Ready
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setOauthStarted((prev) => ({ ...prev, [cli.id]: true }));
+                          void onOpenCliOauth(cli.id);
+                        }}
+                        className="rounded-md border border-[var(--stroke-border)] px-1.5 py-0.5 text-[10px] text-[var(--stroke-ink-muted)] hover:bg-zinc-100 dark:hover:bg-white/[0.06] cursor-pointer"
+                      >
+                        Re-Auth
+                      </button>
+                    </div>
+                  ) : cli.installed ? (
+                    <div className="flex shrink-0 flex-col items-end gap-1">
+                      <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-medium text-amber-600 dark:text-amber-300">
+                        <KeyRound className="h-2.5 w-2.5" />
+                        Needs OAuth
+                      </span>
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          disabled={!cli.nodeCompatible}
+                          onClick={() => {
+                            setOauthStarted((prev) => ({ ...prev, [cli.id]: true }));
+                            void onOpenCliOauth(cli.id);
+                          }}
+                          className="rounded-md border border-indigo-500/40 bg-indigo-500/10 px-2 py-0.5 text-[10.5px] font-medium text-indigo-600 hover:bg-indigo-500/20 disabled:opacity-50 dark:text-indigo-300 cursor-pointer"
+                        >
+                          {oauthStarted[cli.id] ? "Re-open OAuth" : "Sign In"}
+                        </button>
+                        {oauthStarted[cli.id] && (
+                          <button
+                            type="button"
+                            onClick={() => void onMarkOauthDone(cli.id)}
+                            className="rounded-md bg-emerald-600 px-2 py-0.5 text-[10.5px] font-medium text-white hover:bg-emerald-500 cursor-pointer"
+                          >
+                            Done
+                          </button>
+                        )}
+                      </div>
+                    </div>
                   ) : (
                     <button
                       type="button"
@@ -461,9 +508,11 @@ export default function SetupWizard({
           <div className="text-xs text-[var(--stroke-ink-muted)]">
             {freebuffReady
               ? allInstalled
-                ? "All 4 CLIs installed. Ready to launch Stroke."
-                : "Freebuff ready. Other agents can be installed anytime in Settings."
-              : "Install Freebuff to finish setup."}
+                ? "Freebuff signed in. Ready to launch Stroke."
+                : "Freebuff ready. Other agents can be signed in anytime inside Settings."
+              : freebuffInstalled
+                ? "Click Sign In on Freebuff to finish fresh OAuth, then click Done."
+                : "Install Freebuff and complete brand-new OAuth to launch Stroke."}
           </div>
           <div className="flex items-center gap-2">
             {!allInstalled && env?.nodeInstalled && (

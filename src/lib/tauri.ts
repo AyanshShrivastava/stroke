@@ -50,6 +50,14 @@ export const strokeApi = {
     assertTauri();
     return invoke<RuntimeEnvironment>("upgrade_node");
   },
+  startFreshOauth: (cliId: string) => {
+    assertTauri();
+    return invoke<PtySessionInfo>("start_fresh_oauth", { cliId });
+  },
+  markCliOauthDone: (cliId: string) => {
+    assertTauri();
+    return invoke<RuntimeEnvironment>("mark_cli_oauth_done", { cliId });
+  },
   installCliTool: (cliId: string) => {
     assertTauri();
     return invoke<CliStatus>("install_cli_tool", { cliId });

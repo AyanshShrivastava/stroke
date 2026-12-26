@@ -91,6 +91,8 @@ pub fn run() {
             commands::save_settings,
             commands::check_environment,
             commands::upgrade_node,
+            commands::start_fresh_oauth,
+            commands::mark_cli_oauth_done,
             commands::install_cli_tool,
             commands::bootstrap_stroke,
             commands::apply_a2a_port,

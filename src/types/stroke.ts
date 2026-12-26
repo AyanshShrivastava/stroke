@@ -31,6 +31,7 @@ export interface CliStatus {
   role: string;
   description: string;
   installed: boolean;
+  authenticated: boolean;
   binaryPath: string | null;
   version: string | null;
   configPath: string;

@@ -476,7 +476,7 @@ function MainStrokeApp() {
             : loginMode && agentId === "opencode"
               ? ["auth", "login"]
               : loginMode && agentId === "kilo"
-                ? ["auth"]
+                ? ["account", "login"]
                 : [];
         const title = loginMode
           ? `${agentId.charAt(0).toUpperCase() + agentId.slice(1)} Sign-In`
@@ -500,11 +500,35 @@ function MainStrokeApp() {
     }
   };
 
+  const handleStartFreshOauth = async (agentId: AgentId) => {
+    if (!inTauri) return;
+    try {
+      const info = await strokeApi.startFreshOauth(agentId);
+      await Promise.all([refreshPtys(), refreshEnv()]);
+      setActivePtyId(info.id);
+      await strokeApi.openTerminalWindow(info.id, info.agentId, info.title);
+      showToast(`Opened brand-new OAuth sign-in for ${agentId}`);
+    } catch (e) {
+      showToast(String(e), "error");
+    }
+  };
+
+  const handleMarkOauthDone = async (agentId: AgentId) => {
+    if (!inTauri) return;
+    try {
+      const next = await strokeApi.markCliOauthDone(agentId);
+      setEnv(next);
+      showToast(`${agentId} verified as signed in`);
+    } catch (e) {
+      showToast(String(e), "error");
+    }
+  };
+
   const handleInstallCli = async (cliId: string) => {
     await strokeApi.installCliTool(cliId);
     await Promise.all([refreshEnv(), refreshSkills()]);
-    showToast(`Installed ${cliId} & synced skills — opening sign-in window`);
-    await handleLaunchAgent(cliId as AgentId, true, true);
+    showToast(`Installed ${cliId} & synced skills — opening brand-new OAuth window`);
+    await handleStartFreshOauth(cliId as AgentId);
   };
 
   const handleUpgradeNode = async () => {
@@ -637,9 +661,8 @@ function MainStrokeApp() {
         onUpgradeNode={handleUpgradeNode}
         onRefreshEnv={refreshEnv}
         onSaveApiKeys={handleSaveApiKeys}
-        onOpenCliOauth={async (id) => {
-          await handleLaunchAgent(id, true, true);
-        }}
+        onOpenCliOauth={handleStartFreshOauth}
+        onMarkOauthDone={handleMarkOauthDone}
         onComplete={async () => {
           const s = await strokeApi.getSettings();
           setSettings(s);
@@ -712,7 +735,7 @@ function MainStrokeApp() {
                 setSettingsTab("swarm");
                 setActiveView("settings");
               }}
-              onOpenFreebuffTerminal={() => void handleLaunchAgent("freebuff", true, true)}
+              onOpenFreebuffTerminal={() => void handleStartFreshOauth("freebuff")}
               sending={sending}
               error={chatError}
             />
@@ -742,6 +765,8 @@ function MainStrokeApp() {
               onRefreshEnv={refreshEnv}
               onUpgradeNode={handleUpgradeNode}
               onInstallCli={handleInstallCli}
+              onStartFreshOauth={handleStartFreshOauth}
+              onMarkOauthDone={handleMarkOauthDone}
               onLaunchAgent={handleLaunchAgent}
               onSpawnShell={handleSpawnShell}
               onKillPty={handleKillPty}
