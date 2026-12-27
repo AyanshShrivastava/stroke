@@ -436,17 +436,18 @@ pub fn parse_freebuff_doctor_signed_in(output: &str) -> bool {
 }
 
 pub fn parse_opencode_auth_list(output: &str) -> bool {
-    let lower = output.to_lowercase();
-    lower.contains("stored")
-        || output
-            .lines()
-            .any(|l| {
-                let t = l.trim();
-                !t.is_empty()
-                    && !t.to_lowercase().contains("no credentials")
-                    && !t.to_lowercase().contains("no integrations")
-                    && !t.to_lowercase().starts_with("usage:")
-            })
+    output.lines().any(|l| {
+        let t = l.trim().to_lowercase();
+        if t.is_empty()
+            || t.contains("no credentials")
+            || t.contains("no integrations")
+            || t.contains("0 credentials")
+            || t.starts_with("usage:")
+        {
+            return false;
+        }
+        t.contains("stored")
+    })
 }
 
 pub fn parse_kilo_account_status(output: &str) -> bool {
