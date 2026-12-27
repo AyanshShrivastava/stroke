@@ -1,8 +1,9 @@
 use crate::a2a_manager::A2AStatus;
 use crate::api_keys::{load_api_keys, save_api_keys as persist_api_keys, status_from_keys, to_env_map, ApiKeysStatus};
 use crate::cli_manager::{
-    clear_oauth_completed, detect_environment_with_auth, install_cli, logout_cli_silently,
-    mark_oauth_completed, upgrade_node_latest, CliStatus, RuntimeEnvironment,
+    clear_oauth_completed, cli_auth_file_updated_since, detect_cli_real_auth,
+    detect_environment_with_auth, install_cli, logout_cli_silently, mark_oauth_completed,
+    parse_oauth_success_text, upgrade_node_latest, CliStatus, RuntimeEnvironment,
 };
 use crate::mcp_sync::{
     ensure_a2a_mcp_registered, list_unified_mcp_servers, remove_mcp_all_clients,
@@ -21,7 +22,7 @@ use crate::workspace_store::{
 };
 use serde_json::Value;
 use std::sync::Arc;
-use tauri::{AppHandle, Manager, State, WebviewUrl, WebviewWindowBuilder};
+use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
 use uuid::Uuid;
 
 #[tauri::command]
@@ -54,7 +55,8 @@ pub async fn upgrade_node(app: AppHandle, state: State<'_, AppState>) -> Result<
     .map_err(|e| format!("Node upgrade task failed: {e}"))?
 }
 
-/// Starts a brand-new OAuth sign-in flow for a CLI (clearing stale Stroke auth state & logging out where supported).
+/// Starts a brand-new OAuth sign-in flow for a CLI, then automatically watches until sign-in
+/// completes and emits `oauth:updated` so the UI flips to Ready with zero extra clicks.
 #[tauri::command]
 pub async fn start_fresh_oauth(
     app: AppHandle,
@@ -63,6 +65,7 @@ pub async fn start_fresh_oauth(
 ) -> Result<PtySessionInfo, String> {
     let app_data = state.app_data_dir.clone();
     let cwd = state.settings.lock().workspace_dir.clone();
+    let started_at = std::time::SystemTime::now();
     clear_oauth_completed(&app_data, &cli_id)?;
 
     let cli_for_logout = cli_id.clone();
@@ -79,9 +82,114 @@ pub async fn start_fresh_oauth(
         cli_id.chars().next().map(|c| c.to_ascii_uppercase()).unwrap_or('C').to_string()
             + cli_id.get(1..).unwrap_or("")
     );
-    state
+    let session = state
         .pty
-        .spawn_agent_pty(&app, &cli_id, &cwd, extra_args, Some(title))
+        .spawn_agent_pty(&app, &cli_id, &cwd, extra_args, Some(title))?;
+
+    // Background watcher: automatically detects OAuth completion via PTY output, credential file mtime,
+    // or real CLI status command — persists in oauth-state.json and pushes `oauth:updated` to UI.
+    let watch_app = app.clone();
+    let watch_pty = Arc::clone(&state.pty);
+    let watch_pty_id = session.id.clone();
+    let watch_cli = cli_id.clone();
+    let watch_data = app_data.clone();
+    let mut rx = state.pty.subscribe();
+
+    tauri::async_runtime::spawn(async move {
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(300);
+        let mut saw_output = String::new();
+        let mut poll_ticks = 0u32;
+
+        loop {
+            if tokio::time::Instant::now() >= deadline {
+                break;
+            }
+            // Drain any live PTY output for up to 2 seconds
+            if let Ok(Ok((id, _, chunk))) =
+                tokio::time::timeout(std::time::Duration::from_secs(2), rx.recv()).await
+            {
+                if id == watch_pty_id {
+                    saw_output.push_str(&chunk);
+                    if saw_output.len() > 8192 {
+                        let start = saw_output.len() - 8192;
+                        let safe = saw_output
+                            .char_indices()
+                            .find(|(i, _)| *i >= start)
+                            .map(|(i, _)| i)
+                            .unwrap_or(0);
+                        saw_output = saw_output[safe..].to_string();
+                    }
+                }
+            }
+            poll_ticks += 1;
+
+            let still_running = watch_pty
+                .list()
+                .iter()
+                .any(|s| s.id == watch_pty_id && s.running);
+            let exit_ok = watch_pty
+                .list()
+                .iter()
+                .find(|s| s.id == watch_pty_id)
+                .map(|s| !s.running && s.exit_code == Some(0))
+                .unwrap_or(false);
+
+            let text_ok = parse_oauth_success_text(&saw_output);
+            let file_ok = cli_auth_file_updated_since(&watch_cli, started_at);
+
+            let cli_check_ok = if !still_running || text_ok || file_ok || poll_ticks % 2 == 0 {
+                let cid = watch_cli.clone();
+                tauri::async_runtime::spawn_blocking(move || detect_cli_real_auth(&cid))
+                    .await
+                    .unwrap_or(false)
+            } else {
+                false
+            };
+
+            // Flip to Ready automatically as soon as fresh sign-in succeeds
+            let verified = if matches!(watch_cli.as_str(), "opencode" | "kilo") {
+                // We ran logout first, so real auth == true proves a brand-new OAuth succeeded!
+                cli_check_ok || text_ok || file_ok
+            } else {
+                text_ok || file_ok || (exit_ok && cli_check_ok)
+            };
+
+            if verified {
+                let _ = mark_oauth_completed(&watch_data, &watch_cli);
+                let data_for_env = watch_data.clone();
+                if let Ok(env) = tauri::async_runtime::spawn_blocking(move || {
+                    detect_environment_with_auth(Some(&data_for_env))
+                })
+                .await
+                {
+                    let _ = watch_app.emit("oauth:updated", env);
+                }
+                break;
+            }
+
+            if !still_running {
+                // Final check once PTY closes in case user finished right before exiting
+                let cid = watch_cli.clone();
+                let final_ok = tauri::async_runtime::spawn_blocking(move || detect_cli_real_auth(&cid))
+                    .await
+                    .unwrap_or(false);
+                if final_ok {
+                    let _ = mark_oauth_completed(&watch_data, &watch_cli);
+                    let data_for_env = watch_data.clone();
+                    if let Ok(env) = tauri::async_runtime::spawn_blocking(move || {
+                        detect_environment_with_auth(Some(&data_for_env))
+                    })
+                    .await
+                    {
+                        let _ = watch_app.emit("oauth:updated", env);
+                    }
+                }
+                break;
+            }
+        }
+    });
+
+    Ok(session)
 }
 
 #[tauri::command]

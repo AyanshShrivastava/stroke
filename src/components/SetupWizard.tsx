@@ -28,7 +28,6 @@ interface SetupWizardProps {
   onRefreshEnv: () => Promise<void>;
   onSaveApiKeys: (input: { falApiKey?: string; elevenlabsApiKey?: string }) => Promise<void>;
   onOpenCliOauth: (agentId: AgentId) => Promise<void>;
-  onMarkOauthDone: (agentId: AgentId) => Promise<void>;
   onComplete: () => Promise<void>;
 }
 
@@ -40,7 +39,6 @@ export default function SetupWizard({
   onRefreshEnv,
   onSaveApiKeys,
   onOpenCliOauth,
-  onMarkOauthDone,
   onComplete,
 }: SetupWizardProps) {
   const [installingId, setInstallingId] = useState<string | null>(null);
@@ -279,30 +277,20 @@ export default function SetupWizard({
                     <div className="flex shrink-0 flex-col items-end gap-1">
                       <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-medium text-amber-600 dark:text-amber-300">
                         <KeyRound className="h-2.5 w-2.5" />
-                        Needs OAuth
+                        {oauthStarted[cli.id] ? "Waiting for OAuth…" : "Needs OAuth"}
                       </span>
-                      <div className="flex items-center gap-1">
-                        <button
-                          type="button"
-                          disabled={!cli.nodeCompatible}
-                          onClick={() => {
-                            setOauthStarted((prev) => ({ ...prev, [cli.id]: true }));
-                            void onOpenCliOauth(cli.id);
-                          }}
-                          className="rounded-md border border-indigo-500/40 bg-indigo-500/10 px-2 py-0.5 text-[10.5px] font-medium text-indigo-600 hover:bg-indigo-500/20 disabled:opacity-50 dark:text-indigo-300 cursor-pointer"
-                        >
-                          {oauthStarted[cli.id] ? "Re-open OAuth" : "Sign In"}
-                        </button>
-                        {oauthStarted[cli.id] && (
-                          <button
-                            type="button"
-                            onClick={() => void onMarkOauthDone(cli.id)}
-                            className="rounded-md bg-emerald-600 px-2 py-0.5 text-[10.5px] font-medium text-white hover:bg-emerald-500 cursor-pointer"
-                          >
-                            Done
-                          </button>
-                        )}
-                      </div>
+                      <button
+                        type="button"
+                        disabled={!cli.nodeCompatible}
+                        onClick={() => {
+                          setOauthStarted((prev) => ({ ...prev, [cli.id]: true }));
+                          void onOpenCliOauth(cli.id);
+                        }}
+                        className="inline-flex items-center gap-1 rounded-md border border-indigo-500/40 bg-indigo-500/10 px-2.5 py-0.5 text-[10.5px] font-medium text-indigo-600 hover:bg-indigo-500/20 disabled:opacity-50 dark:text-indigo-300 cursor-pointer"
+                      >
+                        {oauthStarted[cli.id] && <Loader2 className="h-2.5 w-2.5 animate-spin" />}
+                        <span>{oauthStarted[cli.id] ? "Re-open OAuth" : "Sign In (OAuth)"}</span>
+                      </button>
                     </div>
                   ) : (
                     <button
@@ -511,8 +499,8 @@ export default function SetupWizard({
                 ? "Freebuff signed in. Ready to launch Stroke."
                 : "Freebuff ready. Other agents can be signed in anytime inside Settings."
               : freebuffInstalled
-                ? "Click Sign In on Freebuff to finish fresh OAuth, then click Done."
-                : "Install Freebuff and complete brand-new OAuth to launch Stroke."}
+                ? "Click Sign In (OAuth) on Freebuff — it switches to Ready automatically once signed in."
+                : "Install Freebuff and sign in with OAuth to launch Stroke."}
           </div>
           <div className="flex items-center gap-2">
             {!allInstalled && env?.nodeInstalled && (

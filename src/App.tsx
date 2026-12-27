@@ -316,8 +316,8 @@ function MainStrokeApp() {
         }
         pendingUpdateRef.current = null;
         setUpdateInfo({
-          currentVersion: "1.2.1",
-          latestVersion: "1.2.1",
+          currentVersion: "1.2.2",
+          latestVersion: "1.2.2",
           updateAvailable: false,
           releaseUrl: "https://github.com/AyanshShrivastava/stroke/releases/latest",
           assetName: null,
@@ -418,6 +418,12 @@ function MainStrokeApp() {
     void strokeApi.onA2aSnapshot((snap) => setA2aSnapshot(snap)).then((fn) => unlisteners.push(fn));
     void strokeApi.onPtyExit(() => void refreshPtys()).then((fn) => unlisteners.push(fn));
     void strokeApi.onUpdateProgress((ev) => setUpdateProgress(ev)).then((fn) => unlisteners.push(fn));
+    void strokeApi
+      .onOauthUpdated((nextEnv) => {
+        setEnv(nextEnv);
+        showToast("OAuth verified — agent is now Ready.");
+      })
+      .then((fn) => unlisteners.push(fn));
     void strokeApi
       .onChatStream((ev) => {
         const targetId = activeConversationIdRef.current;
@@ -576,21 +582,10 @@ function MainStrokeApp() {
     if (!inTauri) return;
     try {
       const info = await strokeApi.startFreshOauth(agentId);
-      await Promise.all([refreshPtys(), refreshEnv()]);
+      await refreshPtys();
       setActivePtyId(info.id);
       await strokeApi.openTerminalWindow(info.id, info.agentId, info.title);
-      showToast(`Opened brand-new OAuth sign-in for ${agentId}`);
-    } catch (e) {
-      showToast(String(e), "error");
-    }
-  };
-
-  const handleMarkOauthDone = async (agentId: AgentId) => {
-    if (!inTauri) return;
-    try {
-      const next = await strokeApi.markCliOauthDone(agentId);
-      setEnv(next);
-      showToast(`${agentId} verified as signed in`);
+      showToast(`Opened brand-new OAuth for ${agentId} — it will switch to Ready automatically.`);
     } catch (e) {
       showToast(String(e), "error");
     }
@@ -734,7 +729,6 @@ function MainStrokeApp() {
         onRefreshEnv={refreshEnv}
         onSaveApiKeys={handleSaveApiKeys}
         onOpenCliOauth={handleStartFreshOauth}
-        onMarkOauthDone={handleMarkOauthDone}
         onComplete={async () => {
           const s = await strokeApi.getSettings();
           setSettings(s);
@@ -843,7 +837,6 @@ function MainStrokeApp() {
               onUpgradeNode={handleUpgradeNode}
               onInstallCli={handleInstallCli}
               onStartFreshOauth={handleStartFreshOauth}
-              onMarkOauthDone={handleMarkOauthDone}
               onLaunchAgent={handleLaunchAgent}
               onSpawnShell={handleSpawnShell}
               onKillPty={handleKillPty}

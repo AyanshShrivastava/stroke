@@ -423,12 +423,157 @@ pub fn logout_cli_silently(cli_id: &str) {
     if let Some(bin) = find_binary(cli_id) {
         let _ = Command::new(bin)
             .args(args)
-            .env("PATH", augmented_path())
+            .env("PATH", best_runtime_path())
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .status();
     }
+}
+
+pub fn parse_freebuff_doctor_signed_in(output: &str) -> bool {
+    output.to_lowercase().contains("a sign-in is saved")
+}
+
+pub fn parse_opencode_auth_list(output: &str) -> bool {
+    let lower = output.to_lowercase();
+    lower.contains("stored")
+        || output
+            .lines()
+            .any(|l| {
+                let t = l.trim();
+                !t.is_empty()
+                    && !t.to_lowercase().contains("no credentials")
+                    && !t.to_lowercase().contains("no integrations")
+                    && !t.to_lowercase().starts_with("usage:")
+            })
+}
+
+pub fn parse_kilo_account_status(output: &str) -> bool {
+    let lower = output.to_lowercase();
+    lower.contains("signed in to kilo")
+        || (lower.contains("signed in") && !lower.contains("not signed in"))
+}
+
+pub fn parse_oauth_success_text(output: &str) -> bool {
+    let lower = output.to_lowercase();
+    [
+        "successfully signed in",
+        "you are now signed in",
+        "login successful",
+        "logged in as",
+        "authenticated as",
+        "credential saved",
+        "credentials saved",
+        "signed in to kilo",
+        "sign-in complete",
+    ]
+    .iter()
+    .any(|m| lower.contains(m))
+}
+
+fn non_empty_credential_file(path: &Path) -> bool {
+    std::fs::metadata(path)
+        .map(|m| m.is_file() && m.len() > 10)
+        .unwrap_or(false)
+}
+
+fn file_modified_after(path: &Path, since: std::time::SystemTime) -> bool {
+    std::fs::metadata(path)
+        .and_then(|m| m.modified())
+        .map(|t| t >= since)
+        .unwrap_or(false)
+}
+
+/// Checks real CLI sign-in status (never reading or logging secret token contents).
+pub fn detect_cli_real_auth(cli_id: &str) -> bool {
+    let home = home_dir();
+    match cli_id {
+        "freebuff" => {
+            if let Some(bin) = find_binary("freebuff") {
+                if let Ok(out) = Command::new(bin)
+                    .args(["doctor", "--markdown"])
+                    .env("PATH", best_runtime_path())
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::piped())
+                    .output()
+                {
+                    let text = String::from_utf8_lossy(&out.stdout);
+                    if parse_freebuff_doctor_signed_in(&text) {
+                        return true;
+                    }
+                }
+            }
+            false
+        }
+        "opencode" => {
+            if let Some(bin) = find_binary("opencode") {
+                if let Ok(out) = Command::new(bin)
+                    .args(["auth", "list"])
+                    .env("PATH", best_runtime_path())
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::piped())
+                    .output()
+                {
+                    let text = String::from_utf8_lossy(&out.stdout);
+                    if out.status.success() && parse_opencode_auth_list(&text) {
+                        return true;
+                    }
+                }
+            }
+            non_empty_credential_file(&home.join(".local/share/opencode/auth.json"))
+        }
+        "kilo" => {
+            if let Some(bin) = find_binary("kilo").or_else(|| find_binary("kilocode")) {
+                if let Ok(out) = Command::new(bin)
+                    .args(["account", "status"])
+                    .env("PATH", best_runtime_path())
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::piped())
+                    .output()
+                {
+                    let combined = format!(
+                        "{}\n{}",
+                        String::from_utf8_lossy(&out.stdout),
+                        String::from_utf8_lossy(&out.stderr)
+                    );
+                    if parse_kilo_account_status(&combined) {
+                        return true;
+                    }
+                }
+            }
+            non_empty_credential_file(&home.join(".local/share/kilo/auth.json"))
+        }
+        "freepi" => {
+            let agent_dir = home.join(".free-pi/agent");
+            non_empty_credential_file(&agent_dir.join("credentials.json"))
+                || non_empty_credential_file(&agent_dir.join("auth.json"))
+        }
+        _ => false,
+    }
+}
+
+/// Checks if a credential file for a CLI changed after `since` (used to detect fresh re-auth).
+pub fn cli_auth_file_updated_since(cli_id: &str, since: std::time::SystemTime) -> bool {
+    let home = home_dir();
+    let paths: Vec<PathBuf> = match cli_id {
+        "freebuff" => vec![
+            home.join(".config/freebuff-desktop/state.json.auth-secrets.json"),
+            home.join(".config/freebuff/auth.json"),
+            home.join(".freebuff/auth.json"),
+        ],
+        "opencode" => vec![home.join(".local/share/opencode/auth.json")],
+        "kilo" => vec![home.join(".local/share/kilo/auth.json")],
+        "freepi" => vec![
+            home.join(".free-pi/agent/credentials.json"),
+            home.join(".free-pi/agent/auth.json"),
+        ],
+        _ => vec![],
+    };
+    paths.iter().any(|p| file_modified_after(p, since))
 }
 
 #[cfg(unix)]
@@ -524,20 +669,30 @@ pub fn detect_environment_with_auth(app_data_dir: Option<&Path>) -> RuntimeEnvir
     let node_is_latest_lts = meets_version(node_version.as_deref(), (RECOMMENDED_NODE_MAJOR, 0, 0));
     let oauth_map = app_data_dir.map(load_oauth_state).unwrap_or_default();
 
-    let clis = cli_specs()
+    let clis: Vec<CliStatus> = cli_specs()
         .into_iter()
         .map(|spec| {
             let found = spec.binary_names.iter().find_map(|b| find_binary(b));
             let version = found.as_deref().and_then(|p| read_version(p, &["--version"]));
             let is_freepi = spec.id == "freepi";
-            let authenticated = found.is_some() && oauth_map.contains_key(&spec.id);
+            let is_installed = found.is_some();
+            // Trust explicit Stroke OAuth marker OR real CLI sign-in status!
+            let authenticated = is_installed
+                && (oauth_map.contains_key(&spec.id) || detect_cli_real_auth(&spec.id));
+            if authenticated {
+                if let Some(dir) = app_data_dir {
+                    if !oauth_map.contains_key(&spec.id) {
+                        let _ = mark_oauth_completed(dir, &spec.id);
+                    }
+                }
+            }
             CliStatus {
                 id: spec.id,
                 name: spec.name,
                 npm_package: spec.npm_package,
                 role: spec.role,
                 description: spec.description,
-                installed: found.is_some(),
+                installed: is_installed,
                 authenticated,
                 binary_path: found.map(|p| p.to_string_lossy().to_string()),
                 version,
@@ -823,5 +978,16 @@ mod tests {
             (PathBuf::from("/usr/local/bin/node"), Some("v18.20.0".into())),
         ]);
         assert_eq!(picked.unwrap().1.as_deref(), Some("v22.24.0"));
+    }
+
+    #[test]
+    fn parses_real_cli_auth_outputs_accurately() {
+        assert!(parse_freebuff_doctor_signed_in("### Passed\n- A sign-in is saved\n"));
+        assert!(!parse_freebuff_doctor_signed_in("### Warnings\n- Not signed in\n"));
+        assert!(parse_opencode_auth_list("OpenCode   user@example.com   stored\n"));
+        assert!(!parse_opencode_auth_list("No credentials stored\n"));
+        assert!(parse_kilo_account_status("Signed in to Kilo\nSelected account: Personal\n"));
+        assert!(!parse_kilo_account_status("Not signed in to Kilo\n"));
+        assert!(parse_oauth_success_text("You are now signed in as dev!"));
     }
 }

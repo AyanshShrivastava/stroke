@@ -235,4 +235,6 @@ export const strokeApi = {
     listen<ChatStreamEvent>("chat:stream", (e) => cb(e.payload)),
   onUpdateProgress: (cb: (ev: UpdateProgressEvent) => void): Promise<UnlistenFn> =>
     listen<UpdateProgressEvent>("update:progress", (e) => cb(e.payload)),
+  onOauthUpdated: (cb: (env: RuntimeEnvironment) => void): Promise<UnlistenFn> =>
+    listen<RuntimeEnvironment>("oauth:updated", (e) => cb(e.payload)),
 };

@@ -76,7 +76,6 @@ interface SettingsViewProps {
   onUpgradeNode: () => Promise<void>;
   onInstallCli: (cliId: string) => Promise<void>;
   onStartFreshOauth: (agentId: AgentId) => Promise<void>;
-  onMarkOauthDone: (agentId: AgentId) => Promise<void>;
   onLaunchAgent: (agentId: AgentId, popOut: boolean, loginMode?: boolean) => Promise<void>;
   onSpawnShell: () => Promise<void>;
   onKillPty: (id: string) => Promise<void>;
@@ -139,7 +138,6 @@ export default function SettingsView(props: SettingsViewProps) {
     onUpgradeNode,
     onInstallCli,
     onStartFreshOauth,
-    onMarkOauthDone,
     onLaunchAgent,
     onSpawnShell,
     onKillPty,
@@ -608,7 +606,6 @@ export default function SettingsView(props: SettingsViewProps) {
             onRefreshEnv={onRefreshEnv}
             onInstallCli={onInstallCli}
             onStartFreshOauth={onStartFreshOauth}
-            onMarkOauthDone={onMarkOauthDone}
             onLaunchAgent={onLaunchAgent}
             onPopOutSession={onPopOutSession}
           />
@@ -827,7 +824,7 @@ export default function SettingsView(props: SettingsViewProps) {
                             ? `Downloading Stroke v${updateInfo?.latestVersion ?? ""}…`
                             : updateInfo?.updateAvailable
                               ? `Stroke v${updateInfo.latestVersion} is available`
-                              : `Stroke v${updateInfo?.currentVersion ?? "1.2.1"}`}
+                              : `Stroke v${updateInfo?.currentVersion ?? "1.2.2"}`}
                       </div>
                       <p className="mt-1 text-xs text-[var(--stroke-ink-muted)]">
                         {updatePhase === "ready"
@@ -961,7 +958,7 @@ export default function SettingsView(props: SettingsViewProps) {
                       </p>
                     </div>
                     <span className="shrink-0 rounded-full border border-[var(--stroke-border)] px-2.5 py-0.5 font-mono text-[10.5px] text-[var(--stroke-ink-muted)]">
-                      v{updateInfo?.currentVersion ?? "1.2.1"}
+                      v{updateInfo?.currentVersion ?? "1.2.2"}
                     </span>
                   </div>
 
