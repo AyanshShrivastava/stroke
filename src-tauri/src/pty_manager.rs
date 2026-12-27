@@ -81,10 +81,23 @@ impl PtyManager {
         out
     }
 
+    pub fn is_auth_session(info: &PtySessionInfo) -> bool {
+        let t = info.title.to_lowercase();
+        let c = info.command.to_lowercase();
+        t.contains("oauth")
+            || t.contains("sign-in")
+            || c.contains(" login")
+            || c.contains(" auth ")
+            || c.contains(" account login")
+    }
+
+    /// Finds a running interactive chat PTY for an agent — never hijacks OAuth/login windows.
     pub fn find_running_agent(&self, agent_id: &str) -> Option<PtySessionInfo> {
         let map = self.sessions.lock();
         map.values()
-            .find(|e| e.info.agent_id == agent_id && e.info.running)
+            .find(|e| {
+                e.info.agent_id == agent_id && e.info.running && !Self::is_auth_session(&e.info)
+            })
             .map(|e| e.info.clone())
     }
 
@@ -333,5 +346,34 @@ impl PtyManager {
         for e in drained {
             let _ = e.child.lock().kill();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn distinguishes_oauth_sessions_from_chat_sessions() {
+        let oauth = PtySessionInfo {
+            id: "1".into(),
+            agent_id: "freebuff".into(),
+            title: "Freebuff Fresh OAuth Sign-In".into(),
+            cwd: "/tmp".into(),
+            running: true,
+            exit_code: None,
+            command: "/Users/a/.local/node/bin/freebuff login".into(),
+        };
+        let chat = PtySessionInfo {
+            id: "2".into(),
+            agent_id: "freebuff".into(),
+            title: "Freebuff".into(),
+            cwd: "/tmp/proj".into(),
+            running: true,
+            exit_code: None,
+            command: "/Users/a/.local/node/bin/freebuff --cwd /tmp/proj".into(),
+        };
+        assert!(PtyManager::is_auth_session(&oauth));
+        assert!(!PtyManager::is_auth_session(&chat));
     }
 }

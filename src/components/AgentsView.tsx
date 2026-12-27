@@ -7,9 +7,7 @@ import {
   ExternalLink,
   KeyRound,
   Loader2,
-  Play,
   RefreshCw,
-  TerminalSquare,
 } from "lucide-react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import type { AgentId, PtySessionInfo, RuntimeEnvironment } from "../types/stroke";
@@ -22,8 +20,6 @@ interface AgentsViewProps {
   onRefreshEnv: () => Promise<void>;
   onInstallCli: (cliId: string) => Promise<void>;
   onStartFreshOauth: (agentId: AgentId) => Promise<void>;
-  onLaunchAgent: (agentId: AgentId, popOut: boolean, loginMode?: boolean) => Promise<void>;
-  onPopOutSession: (session: PtySessionInfo) => Promise<void>;
 }
 
 const ACCENT_RING: Record<string, string> = {
@@ -41,8 +37,6 @@ export default function AgentsView({
   onRefreshEnv,
   onInstallCli,
   onStartFreshOauth,
-  onLaunchAgent,
-  onPopOutSession,
 }: AgentsViewProps) {
   const [installingId, setInstallingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -69,7 +63,7 @@ export default function AgentsView({
             Agents & OAuth
           </h2>
           <p className="text-[11px] text-[var(--stroke-ink-muted)]">
-            Installing a CLI syncs all 403 skills (never MCP servers) and opens its sign-in window automatically.
+            One button per agent — click to install or run a brand-new OAuth sign-in. Status flips to Ready automatically.
           </p>
         </div>
         <button
@@ -225,51 +219,31 @@ export default function AgentsView({
                     </div>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                  <div className="flex items-center pt-1">
                     {!cli.installed ? (
                       <button
                         type="button"
                         disabled={busy || !env?.nodeInstalled || blockedByNode}
                         onClick={() => void handleInstall(cli.id)}
-                        className="stroke-primary-gradient inline-flex h-8 items-center gap-1.5 rounded-lg px-3.5 text-xs font-semibold disabled:opacity-50 cursor-pointer"
+                        className="stroke-primary-gradient inline-flex h-8.5 w-full items-center justify-center gap-1.5 rounded-lg px-3.5 text-xs font-semibold disabled:opacity-50 cursor-pointer"
                       >
                         {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
-                        <span>{busy ? "Installing & syncing skills…" : "Install & Sign In"}</span>
+                        <span>{busy ? "Installing & syncing skills…" : "Install"}</span>
                       </button>
                     ) : (
-                      <>
-                        <button
-                          type="button"
-                          disabled={blockedByNode}
-                          onClick={() => void onLaunchAgent(agentId, false)}
-                          className="stroke-primary-gradient inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-semibold disabled:opacity-50 cursor-pointer"
-                        >
-                          <Play className="h-3 w-3" />
-                          <span>{live ? "Focus" : "Launch"}</span>
-                        </button>
-                        <button
-                          type="button"
-                          disabled={blockedByNode}
-                          onClick={() =>
-                            live
-                              ? void onPopOutSession(live)
-                              : void onLaunchAgent(agentId, true)
-                          }
-                          className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--stroke-border)] px-3 text-xs font-medium hover:bg-zinc-100 disabled:opacity-50 dark:hover:bg-white/[0.06] cursor-pointer"
-                        >
-                          <TerminalSquare className="h-3.5 w-3.5" />
-                          <span>Window</span>
-                        </button>
-                        <button
-                          type="button"
-                          disabled={blockedByNode}
-                          onClick={() => void onStartFreshOauth(agentId)}
-                          className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--stroke-border)] px-3 text-xs font-medium text-[var(--stroke-ink-muted)] hover:bg-zinc-100 hover:text-zinc-900 disabled:opacity-50 dark:hover:bg-white/[0.06] dark:hover:text-white cursor-pointer"
-                        >
-                          <KeyRound className="h-3.5 w-3.5" />
-                          <span>{cli.authenticated ? "Re-Auth (New OAuth)" : "Sign In (OAuth)"}</span>
-                        </button>
-                      </>
+                      <button
+                        type="button"
+                        disabled={blockedByNode}
+                        onClick={() => void onStartFreshOauth(agentId)}
+                        className={`inline-flex h-8.5 w-full items-center justify-center gap-1.5 rounded-lg px-3.5 text-xs font-semibold disabled:opacity-50 cursor-pointer ${
+                          cli.authenticated
+                            ? "border border-[var(--stroke-border)] text-zinc-800 hover:bg-zinc-100 dark:text-zinc-200 dark:hover:bg-white/[0.06]"
+                            : "stroke-primary-gradient"
+                        }`}
+                      >
+                        <KeyRound className="h-3.5 w-3.5" />
+                        <span>{cli.authenticated ? "Re-Auth (New OAuth)" : "Sign In (OAuth)"}</span>
+                      </button>
                     )}
                   </div>
                 </div>

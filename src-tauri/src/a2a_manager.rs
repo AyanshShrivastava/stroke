@@ -1,4 +1,4 @@
-use crate::cli_manager::{augmented_path, find_binary};
+use crate::cli_manager::{best_runtime_path, find_best_node, find_binary, find_companion_binary};
 use futures_util::StreamExt;
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
@@ -85,6 +85,66 @@ impl A2AManager {
         }
     }
 
+    fn current_node_abi(node_bin: &Path) -> String {
+        Command::new(node_bin)
+            .args(["-p", "process.versions.modules"])
+            .env("PATH", best_runtime_path())
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .output()
+            .ok()
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+            .unwrap_or_default()
+    }
+
+    pub fn is_abi_mismatch_error(log_text: &str) -> bool {
+        log_text.contains("NODE_MODULE_VERSION") || log_text.contains("ERR_DLOPEN_FAILED")
+    }
+
+    fn rebuild_native_sqlite(target: &Path, npm_bin: &Path) -> Result<(), String> {
+        let path_env = best_runtime_path();
+        let st = Command::new(npm_bin)
+            .args(["rebuild", "better-sqlite3"])
+            .current_dir(target)
+            .env("PATH", &path_env)
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .output()
+            .map_err(|e| format!("Failed running npm rebuild better-sqlite3: {e}"))?;
+        if st.status.success() {
+            return Ok(());
+        }
+        // Fallback: clean reinstall under the active Node ABI
+        let st2 = Command::new(npm_bin)
+            .args(["ci", "--no-audit", "--no-fund"])
+            .current_dir(target)
+            .env("PATH", &path_env)
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .output()
+            .map_err(|e| format!("Failed running npm ci for A2A ABI rebuild: {e}"))?;
+        if st2.status.success() {
+            return Ok(());
+        }
+        let st3 = Command::new(npm_bin)
+            .args(["install", "--no-audit", "--no-fund"])
+            .current_dir(target)
+            .env("PATH", &path_env)
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .output()
+            .map_err(|e| format!("Failed running npm install for A2A ABI rebuild: {e}"))?;
+        if st3.status.success() {
+            Ok(())
+        } else {
+            Err(format!(
+                "A2A native rebuild failed: {}",
+                String::from_utf8_lossy(&st3.stderr).trim()
+            ))
+        }
+    }
+
     fn copy_a2a_source(src: &Path, dst: &Path) -> Result<(), String> {
         std::fs::create_dir_all(dst).map_err(|e| format!("Failed creating {}: {e}", dst.display()))?;
         for entry in WalkDir::new(src).into_iter().filter_map(|e| e.ok()) {
@@ -163,6 +223,7 @@ impl A2AManager {
         let src = Self::bundled_source_dir(resource_dir);
         let stamp_path = target.join(".stroke-version");
         let lock_stamp_path = target.join(".stroke-lock-hash");
+        let abi_stamp_path = target.join(".stroke-node-abi");
         let app_version = env!("CARGO_PKG_VERSION");
 
         let current_stamp = std::fs::read_to_string(&stamp_path).unwrap_or_default();
@@ -183,20 +244,35 @@ impl A2AManager {
             return Err("A2A Hub source files not found.".into());
         }
 
+        let best_node = find_best_node();
+        let current_abi = best_node
+            .as_ref()
+            .map(|(p, _)| Self::current_node_abi(p))
+            .unwrap_or_default();
+        let saved_abi = std::fs::read_to_string(&abi_stamp_path).unwrap_or_default();
+        let abi_changed = !current_abi.is_empty() && current_abi != saved_abi.trim();
+
         let new_lock_hash = Self::lockfile_hash(&target);
         let old_lock_hash = std::fs::read_to_string(&lock_stamp_path).unwrap_or_default();
         let lock_changed = !new_lock_hash.is_empty() && new_lock_hash != old_lock_hash.trim();
 
         let need_install = force_rebuild || lock_changed || !target.join("node_modules").is_dir();
+        let need_abi_rebuild = !need_install && abi_changed;
         let need_build = force_rebuild
             || needs_refresh
             || lock_changed
             || !target.join("dist").join("src").join("cli.js").is_file();
 
-        if need_install || need_build {
-            let npm = find_binary("npm").ok_or_else(|| {
-                "Node.js / npm is required to install dependencies for A2A Hub on first run.".to_string()
-            })?;
+        if need_install || need_abi_rebuild || need_build {
+            let npm = best_node
+                .as_deref()
+                .and_then(|(n, _)| find_companion_binary(n, "npm"))
+                .ok_or_else(|| {
+                    "Node.js / npm is required to install dependencies for A2A Hub on first run."
+                        .to_string()
+                })?;
+            let path_env = best_runtime_path();
+
             if need_install {
                 let _ = app.emit("setup:log", serde_json::json!({
                     "target": "a2a",
@@ -207,17 +283,16 @@ impl A2AManager {
                 let st = Command::new(&npm)
                     .args(["ci", "--no-audit", "--no-fund"])
                     .current_dir(&target)
-                    .env("PATH", augmented_path())
+                    .env("PATH", &path_env)
                     .stdout(Stdio::null())
                     .stderr(Stdio::piped())
                     .output()
                     .map_err(|e| format!("Failed running npm ci for A2A: {e}"))?;
                 if !st.status.success() {
-                    // Fallback to npm install if lockfile was updated externally
                     let st2 = Command::new(&npm)
                         .args(["install", "--no-audit", "--no-fund"])
                         .current_dir(&target)
-                        .env("PATH", augmented_path())
+                        .env("PATH", &path_env)
                         .stdout(Stdio::null())
                         .stderr(Stdio::piped())
                         .output()
@@ -230,7 +305,20 @@ impl A2AManager {
                 if !new_lock_hash.is_empty() {
                     let _ = std::fs::write(&lock_stamp_path, &new_lock_hash);
                 }
+                if !current_abi.is_empty() {
+                    let _ = std::fs::write(&abi_stamp_path, &current_abi);
+                }
+            } else if need_abi_rebuild {
+                let _ = app.emit("setup:log", serde_json::json!({
+                    "target": "a2a",
+                    "line": format!("Rebuilding A2A Hub SQLite module for Node ABI {current_abi}..."),
+                    "done": false,
+                    "ok": null
+                }));
+                Self::rebuild_native_sqlite(&target, &npm)?;
+                let _ = std::fs::write(&abi_stamp_path, &current_abi);
             }
+
             if need_build {
                 let _ = app.emit("setup:log", serde_json::json!({
                     "target": "a2a",
@@ -241,7 +329,7 @@ impl A2AManager {
                 let st = Command::new(&npm)
                     .args(["run", "build"])
                     .current_dir(&target)
-                    .env("PATH", augmented_path())
+                    .env("PATH", &path_env)
                     .stdout(Stdio::null())
                     .stderr(Stdio::piped())
                     .output()
@@ -274,63 +362,84 @@ impl A2AManager {
         }
 
         let target = self.prepare_install(app, app_data_dir, resource_dir, false)?;
-        let node = find_binary("node").ok_or_else(|| "Node.js not found.".to_string())?;
+        let (node, _) = find_best_node().ok_or_else(|| "Node.js not found.".to_string())?;
         let cli_js = target.join("dist").join("src").join("cli.js");
         let db_path = app_data_dir.join("a2a-hub.db");
 
-        // Redirect stdout & stderr straight to a bounded log file so pipes can never block Node.
-        let log_out = Self::open_log_file(app_data_dir)?;
-        let log_err = log_out
-            .try_clone()
-            .map_err(|e| format!("Failed cloning log handle: {e}"))?;
+        // Retry once with automatic `npm rebuild better-sqlite3` if Node ABI mismatch occurs
+        for attempt in 0..2 {
+            let log_out = Self::open_log_file(app_data_dir)?;
+            let log_err = log_out
+                .try_clone()
+                .map_err(|e| format!("Failed cloning log handle: {e}"))?;
 
-        let cli_js_str = cli_js.to_string_lossy().to_string();
-        let port_str = port.to_string();
-        let db_path_str = db_path.to_string_lossy().to_string();
+            let cli_js_str = cli_js.to_string_lossy().to_string();
+            let port_str = port.to_string();
+            let db_path_str = db_path.to_string_lossy().to_string();
 
-        let spawned = Command::new(&node)
-            .args([
-                cli_js_str.as_str(),
-                "--host",
-                "127.0.0.1",
-                "--port",
-                port_str.as_str(),
-                "--db",
-                db_path_str.as_str(),
-            ])
-            .current_dir(&target)
-            .env("PATH", augmented_path())
-            .stdout(Stdio::from(log_out))
-            .stderr(Stdio::from(log_err))
-            .spawn()
-            .map_err(|e| format!("Failed starting A2A Hub: {e}"))?;
+            let spawned = Command::new(&node)
+                .args([
+                    cli_js_str.as_str(),
+                    "--host",
+                    "127.0.0.1",
+                    "--port",
+                    port_str.as_str(),
+                    "--db",
+                    db_path_str.as_str(),
+                ])
+                .current_dir(&target)
+                .env("PATH", best_runtime_path())
+                .stdout(Stdio::from(log_out))
+                .stderr(Stdio::from(log_err))
+                .spawn()
+                .map_err(|e| format!("Failed starting A2A Hub: {e}"))?;
 
-        {
-            let mut guard = self.child.lock();
-            if let Some(mut prev) = guard.take() {
-                let _ = prev.kill();
-                let _ = prev.wait();
-            }
-            *guard = Some(spawned);
-        }
-
-        for _ in 0..30 {
-            if self.health_check(port).await {
-                *self.last_error.lock() = None;
-                self.start_sse_relay(app.clone(), port);
-                return Ok(self.status(app_data_dir, port).await);
-            }
-            let exited = {
+            {
                 let mut guard = self.child.lock();
-                guard
-                    .as_mut()
-                    .and_then(|c| c.try_wait().ok().flatten())
-                    .is_some()
-            };
-            if exited {
-                break;
+                if let Some(mut prev) = guard.take() {
+                    let _ = prev.kill();
+                    let _ = prev.wait();
+                }
+                *guard = Some(spawned);
             }
-            tokio::time::sleep(Duration::from_millis(200)).await;
+
+            for _ in 0..30 {
+                if self.health_check(port).await {
+                    *self.last_error.lock() = None;
+                    self.start_sse_relay(app.clone(), port);
+                    return Ok(self.status(app_data_dir, port).await);
+                }
+                let exited = {
+                    let mut guard = self.child.lock();
+                    guard
+                        .as_mut()
+                        .and_then(|c| c.try_wait().ok().flatten())
+                        .is_some()
+                };
+                if exited {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+
+            let tail = Self::read_log_tail(app_data_dir);
+            if attempt == 0 && Self::is_abi_mismatch_error(&tail) {
+                if let Some(npm) = find_companion_binary(&node, "npm") {
+                    let _ = app.emit("setup:log", serde_json::json!({
+                        "target": "a2a",
+                        "line": "Detected Node ABI mismatch in better-sqlite3 — rebuilding automatically...",
+                        "done": false,
+                        "ok": null
+                    }));
+                    let _ = Self::rebuild_native_sqlite(&target, &npm);
+                    let abi = Self::current_node_abi(&node);
+                    if !abi.is_empty() {
+                        let _ = std::fs::write(target.join(".stroke-node-abi"), abi);
+                    }
+                    continue;
+                }
+            }
+            break;
         }
 
         let tail = Self::read_log_tail(app_data_dir);
@@ -408,7 +517,7 @@ impl A2AManager {
             Command::new(&git)
                 .args(["pull", "--ff-only"])
                 .current_dir(&target)
-                .env("PATH", augmented_path())
+                .env("PATH", best_runtime_path())
                 .output()
                 .map_err(|e| format!("git pull failed: {e}"))?
         } else {
@@ -423,7 +532,7 @@ impl A2AManager {
                     "https://github.com/AyanshShrivastava/A2A.git",
                     staging_str.as_str(),
                 ])
-                .env("PATH", augmented_path())
+                .env("PATH", best_runtime_path())
                 .output()
                 .map_err(|e| format!("git clone failed: {e}"))?;
             if clone.status.success() {
@@ -508,5 +617,19 @@ impl A2AManager {
                 running_flag.store(false, Ordering::SeqCst);
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn detects_better_sqlite3_node_abi_mismatch() {
+        assert!(A2AManager::is_abi_mismatch_error(
+            "Error: NODE_MODULE_VERSION 115. This version of Node.js requires NODE_MODULE_VERSION 137."
+        ));
+        assert!(A2AManager::is_abi_mismatch_error("code: 'ERR_DLOPEN_FAILED'"));
+        assert!(!A2AManager::is_abi_mismatch_error("EADDRINUSE: address already in use"));
     }
 }

@@ -1,10 +1,13 @@
 use crate::a2a_manager::A2AManager;
+use crate::api_keys::{load_api_keys, to_env_map};
+use crate::cli_manager::{best_runtime_path, find_binary};
 use crate::pty_manager::PtyManager;
 use crate::workspace_store::SavedAttachment;
 use parking_lot::Mutex;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
+use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
@@ -14,6 +17,7 @@ use tokio::sync::broadcast::error::RecvError;
 // Safety ceiling only — real completion tracks prompt return / explicit user cancel.
 const MAX_TURN_DURATION: Duration = Duration::from_secs(30 * 60);
 const POST_RESPONSE_IDLE_SECS: u64 = 12;
+const FREEBUFF_FIRST_RESPONSE_TIMEOUT_SECS: u64 = 16;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -226,6 +230,55 @@ impl Orchestrator {
         )
     }
 
+    async fn run_headless_fallback(
+        prompt: &str,
+        cwd: &str,
+        app_data_dir: &Path,
+        cancel_flag: &AtomicBool,
+    ) -> Option<(String, String)> {
+        let extra_env = to_env_map(&load_api_keys(app_data_dir));
+        let path_env = best_runtime_path();
+
+        for (agent_id, bin_name, args) in [
+            ("opencode", "opencode", vec!["run", "--auto", prompt]),
+            ("kilo", "kilo", vec!["run", prompt]),
+        ] {
+            if cancel_flag.load(Ordering::SeqCst) {
+                return None;
+            }
+            let Some(bin) = find_binary(bin_name) else {
+                continue;
+            };
+            let mut cmd = tokio::process::Command::new(bin);
+            cmd.args(&args)
+                .env("PATH", &path_env)
+                .env("NO_COLOR", "1")
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped());
+            if Path::new(cwd).is_dir() {
+                cmd.current_dir(cwd);
+            }
+            for (k, v) in &extra_env {
+                cmd.env(k, v);
+            }
+            let Ok(child) = cmd.spawn() else {
+                continue;
+            };
+            let Ok(Ok(out)) =
+                tokio::time::timeout(Duration::from_secs(90), child.wait_with_output()).await
+            else {
+                continue;
+            };
+            let raw = String::from_utf8_lossy(&out.stdout).to_string();
+            let cleaned = Self::sanitize_terminal_stream(&raw);
+            if out.status.success() && !cleaned.trim().is_empty() {
+                return Some((agent_id.to_string(), cleaned));
+            }
+        }
+        None
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub async fn submit_request(
         &self,
@@ -350,7 +403,9 @@ impl Orchestrator {
             format!("{prompt}{att_block}")
         };
 
-        if let Err(e) = pty.write(&fb_pty.id, &format!("{fb_prompt}\r")) {
+        // Send using bracketed paste so OpenTUI accepts multi-line prompts cleanly
+        let wrapped = format!("\x1b[200~{fb_prompt}\x1b[201~\r");
+        if let Err(e) = pty.write(&fb_pty.id, &wrapped) {
             *active_pty_ref.lock() = None;
             *busy_guard.lock() = false;
             return Err(e);
@@ -384,6 +439,9 @@ impl Orchestrator {
         let app_clone = app.clone();
         let pty_clone = Arc::clone(&pty);
         let prompt_owned = prompt.clone();
+        let fb_prompt_owned = fb_prompt.clone();
+        let cwd_for_fallback = effective_cwd.clone();
+        let app_data_for_fallback = app_data_dir.to_path_buf();
         let agents_owned = active_agents.clone();
 
         tauri::async_runtime::spawn(async move {
@@ -393,6 +451,7 @@ impl Orchestrator {
             let mut cancelled = false;
             let mut saw_substantive_output = false;
             let mut quiet_seconds = 0u64;
+            let mut elapsed_without_prose = 0u64;
             let mut last_spinner_at = tokio::time::Instant::now();
             let hard_deadline = tokio::time::Instant::now() + MAX_TURN_DURATION;
 
@@ -402,6 +461,9 @@ impl Orchestrator {
                     break;
                 }
                 if tokio::time::Instant::now() >= hard_deadline {
+                    break;
+                }
+                if !saw_substantive_output && elapsed_without_prose >= FREEBUFF_FIRST_RESPONSE_TIMEOUT_SECS {
                     break;
                 }
                 if pty_clone.find_running_agent("freebuff").map(|s| s.id) != Some(fb_id.clone())
@@ -431,6 +493,7 @@ impl Orchestrator {
                         // Sanitize the FULL accumulated stream so split escape codes never leak!
                         let sanitized = Self::sanitize_terminal_stream(&raw_stream);
                         if sanitized.is_empty() {
+                            elapsed_without_prose += 1;
                             continue;
                         }
 
@@ -463,6 +526,17 @@ impl Orchestrator {
 
                         if !saw_substantive_output && Self::is_directory_picker(&sanitized) {
                             folder_picker_blocked = true;
+                            break;
+                        }
+
+                        let readable = Self::extract_readable_response(&sanitized, &prompt_owned, &spinner_re);
+                        if readable.len() > 12 {
+                            saw_substantive_output = true;
+                        } else {
+                            elapsed_without_prose += 1;
+                        }
+
+                        if !readable.is_empty() {
                             let _ = app_clone.emit(
                                 "chat:stream",
                                 ChatStreamEvent {
@@ -470,39 +544,16 @@ impl Orchestrator {
                                     agent_id: "freebuff".into(),
                                     active_agents: agents_owned.clone(),
                                     a2a_active,
-                                    text: "Freebuff opened its interactive project folder picker instead of answering. Add a dedicated project folder via **+** next to **Projects** in the sidebar, or open the Freebuff window to pick a folder once.".into(),
+                                    text: readable,
                                     raw_activity: sanitized.chars().rev().take(2400).collect::<String>().chars().rev().collect(),
                                     mode: if escalated { "team".into() } else { "simple".into() },
                                     escalated,
                                     auth_required: false,
                                     cancelled: false,
-                                    done: true,
+                                    done: false,
                                 },
                             );
-                            break;
                         }
-
-                        let readable = Self::extract_readable_response(&sanitized, &prompt_owned, &spinner_re);
-                        if readable.len() > 24 {
-                            saw_substantive_output = true;
-                        }
-
-                        let _ = app_clone.emit(
-                            "chat:stream",
-                            ChatStreamEvent {
-                                message_id: msg_id.clone(),
-                                agent_id: "freebuff".into(),
-                                active_agents: agents_owned.clone(),
-                                a2a_active,
-                                text: readable,
-                                raw_activity: sanitized.chars().rev().take(2400).collect::<String>().chars().rev().collect(),
-                                mode: if escalated { "team".into() } else { "simple".into() },
-                                escalated,
-                                auth_required: false,
-                                cancelled: false,
-                                done: false,
-                            },
-                        );
 
                         if saw_substantive_output
                             && Self::looks_like_prompt_return(&sanitized)
@@ -518,8 +569,9 @@ impl Orchestrator {
                     Ok(Err(RecvError::Closed)) => break,
                     Err(_) => {
                         quiet_seconds += 1;
-                        if saw_substantive_output
-                            && quiet_seconds >= POST_RESPONSE_IDLE_SECS
+                        if !saw_substantive_output {
+                            elapsed_without_prose += 1;
+                        } else if quiet_seconds >= POST_RESPONSE_IDLE_SECS
                             && last_spinner_at.elapsed() >= Duration::from_secs(POST_RESPONSE_IDLE_SECS)
                         {
                             break;
@@ -528,35 +580,80 @@ impl Orchestrator {
                 }
             }
 
-            if !auth_required && !folder_picker_blocked {
+            if !auth_required {
                 let sanitized = Self::sanitize_terminal_stream(&raw_stream);
                 let readable = Self::extract_readable_response(&sanitized, &prompt_owned, &spinner_re);
-                let final_text = if cancelled {
-                    if readable.is_empty() {
+
+                // If Freebuff TUI stalled or opened a folder picker, automatically run clean headless `opencode run` or `kilo run`!
+                let mut final_agent = "freebuff".to_string();
+                let mut final_agents = agents_owned.clone();
+                let mut final_text = String::new();
+                let mut final_activity: String = sanitized.chars().rev().take(3200).collect::<String>().chars().rev().collect();
+
+                if cancelled {
+                    final_text = if readable.is_empty() {
                         "Stopped.".into()
                     } else {
                         format!("{readable}\n\n*(Stopped)*")
-                    }
-                } else if !readable.is_empty() {
-                    readable
-                } else if escalated {
-                    format!(
-                        "Team collaboration started across {}. Check live progress in Swarm Board or expand Activity.",
-                        agents_owned.join(", ")
-                    )
+                    };
+                } else if !readable.is_empty() && !folder_picker_blocked {
+                    final_text = readable;
                 } else {
-                    "Freebuff didn't return clean text output. Open its window (Settings → Terminals) to check if it's waiting for OAuth or a prompt.".into()
-                };
+                    let _ = app_clone.emit(
+                        "chat:stream",
+                        ChatStreamEvent {
+                            message_id: msg_id.clone(),
+                            agent_id: "opencode".into(),
+                            active_agents: agents_owned.clone(),
+                            a2a_active,
+                            text: String::new(),
+                            raw_activity: "Freebuff TUI returned no readable reply — switching to headless OpenCode/Kilo...".into(),
+                            mode: if escalated { "team".into() } else { "simple".into() },
+                            escalated,
+                            auth_required: false,
+                            cancelled: false,
+                            done: false,
+                        },
+                    );
+                    if let Some((agent_used, reply)) = Self::run_headless_fallback(
+                        &fb_prompt_owned,
+                        &cwd_for_fallback,
+                        &app_data_for_fallback,
+                        &cancel_flag,
+                    )
+                    .await
+                    {
+                        final_agent = agent_used.clone();
+                        if escalated {
+                            if !final_agents.contains(&agent_used) {
+                                final_agents.push(agent_used.clone());
+                            }
+                        } else {
+                            final_agents = vec![agent_used.clone()];
+                        }
+                        final_text = reply;
+                        final_activity = format!(
+                            "Freebuff TUI produced no readable reply (folder_picker={folder_picker_blocked}). Answered via headless `{agent_used} run`.\n{final_activity}"
+                        );
+                    } else if escalated {
+                        final_text = format!(
+                            "Team collaboration started across {}. Check live progress in Swarm Board or expand Activity.",
+                            agents_owned.join(", ")
+                        );
+                    } else {
+                        final_text = "No agent returned a readable response. Check OAuth status in Settings → Agents & OAuth or open Settings → Terminals.".into();
+                    }
+                }
 
                 let _ = app_clone.emit(
                     "chat:stream",
                     ChatStreamEvent {
                         message_id: msg_id,
-                        agent_id: "freebuff".into(),
-                        active_agents: agents_owned,
+                        agent_id: final_agent,
+                        active_agents: final_agents,
                         a2a_active,
                         text: final_text,
-                        raw_activity: sanitized.chars().rev().take(3200).collect::<String>().chars().rev().collect(),
+                        raw_activity: final_activity,
                         mode: if escalated { "team".into() } else { "simple".into() },
                         escalated,
                         auth_required: false,
