@@ -587,7 +587,7 @@ impl Orchestrator {
                 // If Freebuff TUI stalled or opened a folder picker, automatically run clean headless `opencode run` or `kilo run`!
                 let mut final_agent = "freebuff".to_string();
                 let mut final_agents = agents_owned.clone();
-                let mut final_text = String::new();
+                let final_text: String;
                 let mut final_activity: String = sanitized.chars().rev().take(3200).collect::<String>().chars().rev().collect();
 
                 if cancelled {

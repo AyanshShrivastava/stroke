@@ -265,7 +265,7 @@ impl A2AManager {
 
         if need_install || need_abi_rebuild || need_build {
             let npm = best_node
-                .as_deref()
+                .as_ref()
                 .and_then(|(n, _)| find_companion_binary(n, "npm"))
                 .ok_or_else(|| {
                     "Node.js / npm is required to install dependencies for A2A Hub on first run."
