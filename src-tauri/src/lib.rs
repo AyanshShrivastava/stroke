@@ -26,7 +26,9 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_store::Builder::new().build())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_window_state::Builder::new().build())
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             if let Some(win) = app.get_webview_window("main") {
@@ -44,6 +46,7 @@ pub fn run() {
                 .resource_dir()
                 .unwrap_or_else(|_| std::env::current_dir().unwrap_or_default());
             let _ = std::fs::create_dir_all(&app_data_dir);
+            cli_manager::set_bundled_node_dir(&resource_dir);
 
             let settings = AppState::load_settings(&app_data_dir);
             let pty = Arc::new(PtyManager::new());

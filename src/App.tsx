@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
+import { relaunch } from "@tauri-apps/plugin-process";
+import { check as checkTauriUpdate, type Update } from "@tauri-apps/plugin-updater";
 import { extractSkillMentions } from "./lib/router";
 import { isTauriRuntime, strokeApi } from "./lib/tauri";
 import type {
@@ -19,6 +21,7 @@ import type {
   StrokeSettings,
   UnifiedMcpServer,
   UpdateInfo,
+  UpdatePhase,
   UpdateProgressEvent,
   WorkspaceData,
   WorkspaceProject,
@@ -39,7 +42,7 @@ const DEFAULT_SETTINGS: StrokeSettings = {
   autoSyncSkills: true,
   autoSyncA2aMcp: false,
   autoCheckUpdates: true,
-  autoDownloadUpdates: false,
+  autoDownloadUpdates: true,
   routingMode: "auto",
   theme: "dark",
   setupCompleted: false,
@@ -151,11 +154,14 @@ function MainStrokeApp() {
   const [upgradingNode, setUpgradingNode] = useState(false);
   const [apiKeysStatus, setApiKeysStatus] = useState<ApiKeysStatus | null>(null);
 
-  // Updater state
+  // In-place Updater state (OpenCode-style "Restart to Update")
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
+  const [updatePhase, setUpdatePhase] = useState<UpdatePhase>("idle");
+  const [updateError, setUpdateError] = useState<string | null>(null);
   const [updateProgress, setUpdateProgress] = useState<UpdateProgressEvent | null>(null);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [downloadingUpdate, setDownloadingUpdate] = useState(false);
+  const pendingUpdateRef = useRef<Update | null>(null);
 
   const [toast, setToast] = useState<{ text: string; kind: "info" | "error" } | null>(null);
 
@@ -225,43 +231,115 @@ function MainStrokeApp() {
     setSessions(await strokeApi.ptyList());
   }, [inTauri]);
 
-  const runUpdateCheck = useCallback(
-    async (silent = false) => {
-      if (!inTauri) return;
-      setCheckingUpdate(true);
-      try {
-        const info = await strokeApi.updateCheck();
-        setUpdateInfo(info);
-        if (info.updateAvailable && !silent) {
-          showToast(`Stroke v${info.latestVersion} is available in Settings → Updates.`);
-        }
-        return info;
-      } catch (e) {
-        if (!silent) showToast(`Update check failed: ${String(e)}`, "error");
-        return null;
-      } finally {
-        setCheckingUpdate(false);
-      }
-    },
-    [inTauri, showToast]
-  );
-
   const runDownloadUpdate = useCallback(
-    async (infoOverride?: UpdateInfo) => {
-      const target = infoOverride ?? updateInfo;
-      if (!inTauri || !target || !target.updateAvailable || !target.assetUrl) return;
+    async (pendingOverride?: Update | null) => {
+      const target = pendingOverride ?? pendingUpdateRef.current;
+      if (!inTauri || !target) return;
       setDownloadingUpdate(true);
-      setUpdateProgress(null);
+      setUpdatePhase("downloading");
+      setUpdateError(null);
+      let downloaded = 0;
+      let total = 0;
+      setUpdateProgress({ downloadedBytes: 0, totalBytes: 0, percent: 0, done: false, path: null });
       try {
-        const path = await strokeApi.updateDownloadAndOpen(target);
-        showToast(`Downloaded installer to ${path}`);
+        await target.download((ev) => {
+          if (ev.event === "Started") {
+            total = ev.data.contentLength ?? 0;
+          } else if (ev.event === "Progress") {
+            downloaded += ev.data.chunkLength;
+            const percent = total > 0 ? Math.min(100, Math.round((downloaded / total) * 100)) : 0;
+            setUpdateProgress({ downloadedBytes: downloaded, totalBytes: total, percent, done: false, path: null });
+          } else if (ev.event === "Finished") {
+            setUpdateProgress({
+              downloadedBytes: downloaded,
+              totalBytes: Math.max(total, downloaded),
+              percent: 100,
+              done: true,
+              path: null,
+            });
+          }
+        });
+        setUpdatePhase("ready");
+        showToast(`Stroke v${target.version} ready — click Restart to Update.`);
       } catch (e) {
+        setUpdatePhase("error");
+        setUpdateError(`Update download failed: ${String(e)}`);
         showToast(`Update download failed: ${String(e)}`, "error");
       } finally {
         setDownloadingUpdate(false);
       }
     },
-    [inTauri, updateInfo, showToast]
+    [inTauri, showToast]
+  );
+
+  const runRestartToUpdate = useCallback(async () => {
+    const target = pendingUpdateRef.current;
+    if (!inTauri || !target) return;
+    try {
+      await target.install();
+      await relaunch();
+    } catch (e) {
+      setUpdatePhase("error");
+      setUpdateError(`Install failed: ${String(e)}`);
+      showToast(`Restart update failed: ${String(e)}`, "error");
+    }
+  }, [inTauri, showToast]);
+
+  const runUpdateCheck = useCallback(
+    async (silent = false, autoDownload = false) => {
+      if (!inTauri) return null;
+      setCheckingUpdate(true);
+      setUpdatePhase("checking");
+      setUpdateError(null);
+      try {
+        const update = await checkTauriUpdate();
+        if (update) {
+          pendingUpdateRef.current = update;
+          const info: UpdateInfo = {
+            currentVersion: update.currentVersion,
+            latestVersion: update.version,
+            updateAvailable: true,
+            releaseUrl: `https://github.com/AyanshShrivastava/stroke/releases/tag/v${update.version}`,
+            assetName: null,
+            assetUrl: null,
+            assetSizeBytes: null,
+            notes: update.body ?? "",
+          };
+          setUpdateInfo(info);
+          setUpdatePhase("available");
+          if (autoDownload) {
+            void runDownloadUpdate(update);
+          } else if (!silent) {
+            showToast(`Stroke v${update.version} is available — open Settings → Updates.`);
+          }
+          return info;
+        }
+        pendingUpdateRef.current = null;
+        setUpdateInfo({
+          currentVersion: "1.2.0",
+          latestVersion: "1.2.0",
+          updateAvailable: false,
+          releaseUrl: "https://github.com/AyanshShrivastava/stroke/releases/latest",
+          assetName: null,
+          assetUrl: null,
+          assetSizeBytes: null,
+          notes: "",
+        });
+        setUpdatePhase("idle");
+        if (!silent) showToast("You're on the latest version of Stroke.");
+        return null;
+      } catch (e) {
+        setUpdatePhase("idle");
+        if (!silent) {
+          setUpdateError(`Update check failed: ${String(e)}`);
+          showToast(`Update check failed: ${String(e)}`, "error");
+        }
+        return null;
+      } finally {
+        setCheckingUpdate(false);
+      }
+    },
+    [inTauri, runDownloadUpdate, showToast]
   );
 
   // Boot sequence: load settings, workspace, start A2A if autoStartA2a is enabled, check updates.
@@ -309,15 +387,9 @@ function MainStrokeApp() {
         await refreshA2a();
       }
 
-      // Check for new releases automatically
+      // Check for signed in-place updates automatically (and stage silently if enabled)
       if (s.autoCheckUpdates) {
-        const info = await runUpdateCheck(true);
-        if (info?.updateAvailable) {
-          showToast(`Stroke v${info.latestVersion} is ready — open Settings → Updates.`);
-          if (s.autoDownloadUpdates && info.assetUrl) {
-            void runDownloadUpdate(info);
-          }
-        }
+        await runUpdateCheck(true, s.autoDownloadUpdates);
       }
     })();
   }, [inTauri, refreshEnv, refreshSkills, refreshMcp, refreshA2a, refreshPtys, refreshApiKeys, runUpdateCheck, runDownloadUpdate, showToast]);
@@ -710,6 +782,9 @@ function MainStrokeApp() {
         onOpenCommandPalette={() => setPaletteOpen(true)}
         a2aStatus={a2aStatus}
         updateAvailable={Boolean(updateInfo?.updateAvailable)}
+        updatePhase={updatePhase}
+        updateVersion={updateInfo?.latestVersion ?? null}
+        onRestartToUpdate={() => void runRestartToUpdate()}
         darkMode={darkMode}
         onToggleDarkMode={() =>
           void handleSaveSettings({ ...settings, theme: darkMode ? "light" : "dark" })
@@ -753,6 +828,8 @@ function MainStrokeApp() {
               skills={skills}
               mcpServers={mcpServers}
               updateInfo={updateInfo}
+              updatePhase={updatePhase}
+              updateError={updateError}
               updateProgress={updateProgress}
               checkingUpdate={checkingUpdate}
               downloadingUpdate={downloadingUpdate}
@@ -818,11 +895,12 @@ function MainStrokeApp() {
                 return res;
               }}
               onCheckUpdate={async () => {
-                await runUpdateCheck(false);
+                await runUpdateCheck(false, false);
               }}
               onDownloadUpdate={async () => {
                 await runDownloadUpdate();
               }}
+              onRestartToUpdate={runRestartToUpdate}
             />
           )}
         </main>

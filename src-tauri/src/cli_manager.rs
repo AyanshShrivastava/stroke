@@ -212,7 +212,31 @@ fn push_opt_node_bins(root: &Path, push_dir: &mut impl FnMut(PathBuf)) {
     }
 }
 
-/// Builds an augmented PATH string so GUI-launched apps find Homebrew (including opt/node@*), nvm, fnm, volta, mise, asdf, nodenv, local node, and login shell PATH.
+static BUNDLED_NODE_DIR: OnceLock<PathBuf> = OnceLock::new();
+
+/// Registers Stroke's bundled Node.js 24 LTS bin directory (if shipped inside resources/node).
+pub fn set_bundled_node_dir(resource_dir: &Path) {
+    #[cfg(target_os = "windows")]
+    let candidate = resource_dir.join("node");
+    #[cfg(not(target_os = "windows"))]
+    let candidate = resource_dir.join("node").join("bin");
+
+    #[cfg(target_os = "windows")]
+    let node_exe = candidate.join("node.exe");
+    #[cfg(not(target_os = "windows"))]
+    let node_exe = candidate.join("node");
+
+    if node_exe.is_file() {
+        let _ = BUNDLED_NODE_DIR.set(candidate);
+    }
+}
+
+pub fn bundled_node_dir() -> Option<&'static Path> {
+    BUNDLED_NODE_DIR.get().map(PathBuf::as_path)
+}
+
+/// Builds an augmented PATH string so GUI-launched apps find Stroke's bundled Node 24 LTS,
+/// login-shell PATH, Homebrew (including opt/node@*), nvm, fnm, volta, mise, asdf, nodenv, and local node.
 pub fn augmented_path() -> String {
     let mut dirs: Vec<PathBuf> = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
@@ -224,7 +248,12 @@ pub fn augmented_path() -> String {
         }
     };
 
-    // Prefer the user's real login-shell PATH first so GUI apps match Terminal exactly
+    // Always put Stroke's bundled Node.js 24 LTS first when shipped
+    if let Some(bundled) = bundled_node_dir() {
+        push_dir(bundled.to_path_buf());
+    }
+
+    // Include the user's real login-shell PATH so user-level brew & terminal tools work
     if let Some(shell_path) = login_shell_path() {
         for p in std::env::split_paths(shell_path) {
             push_dir(p);
@@ -432,14 +461,59 @@ fn read_version(bin: &Path, args: &[&str]) -> Option<String> {
     Some(if line.len() > 64 { line[..64].to_string() } else { line })
 }
 
+pub fn best_runtime_path() -> String {
+    let base = augmented_path();
+    let Some((best_node, _)) = find_best_node() else {
+        return base;
+    };
+    let Some(best_dir) = best_node.parent() else {
+        return base;
+    };
+    let mut ordered = vec![best_dir.to_path_buf()];
+    let mut seen = HashSet::new();
+    seen.insert(best_dir.to_string_lossy().to_string());
+    for p in std::env::split_paths(&base) {
+        let key = p.to_string_lossy().to_string();
+        if seen.insert(key) {
+            ordered.push(p);
+        }
+    }
+    std::env::join_paths(ordered)
+        .unwrap_or_else(|_| std::env::var_os("PATH").unwrap_or_default())
+        .to_string_lossy()
+        .to_string()
+}
+
+pub fn find_companion_binary(node_bin: &Path, name: &str) -> Option<PathBuf> {
+    if let Some(dir) = node_bin.parent() {
+        #[cfg(target_os = "windows")]
+        let exts = [".cmd", ".exe", ".bat", ""];
+        #[cfg(not(target_os = "windows"))]
+        let exts = [""];
+        for ext in exts {
+            let candidate = dir.join(format!("{name}{ext}"));
+            if is_executable(&candidate) {
+                return Some(candidate);
+            }
+        }
+    }
+    find_binary(name)
+}
+
 pub fn detect_environment_with_auth(app_data_dir: Option<&Path>) -> RuntimeEnvironment {
     let best_node = find_best_node();
     let (node_bin, node_version) = match best_node {
         Some((p, v)) => (Some(p), v),
         None => (None, None),
     };
-    let npm_bin = find_binary("npm");
-    let npx_bin = find_binary("npx");
+    let npm_bin = node_bin
+        .as_deref()
+        .and_then(|n| find_companion_binary(n, "npm"))
+        .or_else(|| find_binary("npm"));
+    let npx_bin = node_bin
+        .as_deref()
+        .and_then(|n| find_companion_binary(n, "npx"))
+        .or_else(|| find_binary("npx"));
     let git_bin = find_binary("git");
     let brew_bin = find_binary("brew");
     let winget_bin = find_binary("winget");
@@ -518,7 +592,7 @@ fn spawn_and_drain(
     target: &str,
     mut cmd: Command,
 ) -> Result<std::process::ExitStatus, String> {
-    cmd.env("PATH", augmented_path())
+    cmd.env("PATH", best_runtime_path())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
 
@@ -581,19 +655,18 @@ fn spawn_and_drain(
 /// Strictly installs only allowlisted npm packages for our 4 CLIs and enforces Node minimum version.
 pub fn install_cli(app: &AppHandle, cli_id: &str) -> Result<CliStatus, String> {
     let spec = spec_by_id(cli_id).ok_or_else(|| format!("Unknown CLI id: {cli_id}"))?;
-    let node_bin = find_binary("node").ok_or_else(|| {
+    let (node_bin, node_ver) = find_best_node().ok_or_else(|| {
         "Node.js was not found. Install the latest Node.js (22.15+ / 24 LTS) and retry.".to_string()
     })?;
-    let node_ver = read_version(&node_bin, &["--version"]);
 
     if cli_id == "freepi" && !meets_version(node_ver.as_deref(), FREEPI_MIN_NODE) {
         return Err(format!(
-            "Freepi requires Node.js 22.15.0 or newer (found {}). Upgrade Node.js in Settings → General first.",
+            "Freepi requires Node.js 22.15.0 or newer (found {}).",
             node_ver.unwrap_or_else(|| "unknown".into())
         ));
     }
 
-    let npm_bin = find_binary("npm").ok_or_else(|| {
+    let npm_bin = find_companion_binary(&node_bin, "npm").ok_or_else(|| {
         "npm was not found alongside Node.js. Install the latest Node.js and retry.".to_string()
     })?;
 
@@ -701,10 +774,10 @@ pub fn upgrade_node_latest(app: &AppHandle) -> Result<RuntimeEnvironment, String
 pub fn resolve_cli_launch(cli_id: &str) -> Result<(String, Vec<String>), String> {
     let spec = spec_by_id(cli_id).ok_or_else(|| format!("Unknown CLI: {cli_id}"))?;
     if cli_id == "freepi" {
-        let node_ver = find_binary("node").and_then(|p| read_version(&p, &["--version"]));
+        let node_ver = find_best_node().and_then(|(_, v)| v);
         if !meets_version(node_ver.as_deref(), FREEPI_MIN_NODE) {
             return Err(format!(
-                "Freepi requires Node.js 22.15+ (found {}). Upgrade Node.js in Settings → General.",
+                "Freepi requires Node.js 22.15+ (found {}).",
                 node_ver.unwrap_or_else(|| "missing".into())
             ));
         }
@@ -713,8 +786,11 @@ pub fn resolve_cli_launch(cli_id: &str) -> Result<(String, Vec<String>), String>
         return Ok((bin.to_string_lossy().to_string(), vec![]));
     }
     if let Some(pkg) = spec.fallback_npx {
-        if let Some(npx) = find_binary("npx") {
-            return Ok((npx.to_string_lossy().to_string(), vec!["-y".into(), pkg]));
+        let npx = find_best_node()
+            .and_then(|(n, _)| find_companion_binary(&n, "npx"))
+            .or_else(|| find_binary("npx"));
+        if let Some(npx_bin) = npx {
+            return Ok((npx_bin.to_string_lossy().to_string(), vec!["-y".into(), pkg]));
         }
     }
     Err(format!("{} is not installed yet. Install {} first.", spec.name, spec.npm_package))

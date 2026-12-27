@@ -1,4 +1,4 @@
-use crate::cli_manager::{augmented_path, resolve_cli_launch};
+use crate::cli_manager::{best_runtime_path, resolve_cli_launch};
 use parking_lot::Mutex;
 use portable_pty::{native_pty_system, Child, CommandBuilder, MasterPty, PtySize};
 use serde::{Deserialize, Serialize};
@@ -175,7 +175,7 @@ impl PtyManager {
             cmd.arg(arg);
         }
         cmd.cwd(&cwd_path);
-        cmd.env("PATH", augmented_path());
+        cmd.env("PATH", best_runtime_path());
         cmd.env("TERM", "xterm-256color");
         cmd.env("COLORTERM", "truecolor");
         cmd.env("FORCE_COLOR", "1");

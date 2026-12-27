@@ -41,7 +41,7 @@
 | **Windows** | `.exe` (NSIS) & `.msi` | `x64` |
 | **Linux** | `.AppImage`, `.deb`, `.rpm` | `x86_64` |
 
-Get the latest installers from [GitHub Releases](https://github.com/AyanshShrivastava/stroke/releases/latest). Stroke checks GitHub Releases automatically on launch and lets you download and launch matching installers right from **Settings → Updates**.
+Get the latest installers from [GitHub Releases](https://github.com/AyanshShrivastava/stroke/releases/latest) (or the [Stroke website](https://ayanshshrivastava.github.io/stroke/)). Starting with `v1.2.0`, Stroke bundles **Node.js 24 LTS** directly inside the app (while still preferring any newer user-level Node/Homebrew install from your terminal `PATH`) and uses signed **in-place Restart to Update** via `tauri-plugin-updater` + `latest.json`.
 
 > **macOS first-launch note:** Stroke's macOS builds are currently ad-hoc signed and are not Apple-notarized. macOS may block the app or require an administrator password when clicking **Open Anyway**.
 >

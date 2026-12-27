@@ -330,6 +330,14 @@ export interface ChatMessage {
   attachments?: SavedAttachment[];
 }
 
+export type UpdatePhase =
+  | "idle"
+  | "checking"
+  | "available"
+  | "downloading"
+  | "ready"
+  | "error";
+
 export interface UpdateInfo {
   currentVersion: string;
   latestVersion: string;

@@ -3,6 +3,7 @@ import {
   FolderPlus,
   MessageSquarePlus,
   Moon,
+  RefreshCw,
   Search,
   Settings,
   Sun,
@@ -12,6 +13,7 @@ import type {
   A2AStatus,
   AppView,
   SavedConversation,
+  UpdatePhase,
   WorkspaceProject,
 } from "../types/stroke";
 import StrokeLogo from "./StrokeLogo";
@@ -32,6 +34,9 @@ interface SidebarProps {
   onOpenCommandPalette: () => void;
   a2aStatus: A2AStatus | null;
   updateAvailable: boolean;
+  updatePhase: UpdatePhase;
+  updateVersion: string | null;
+  onRestartToUpdate: () => void;
   darkMode: boolean;
   onToggleDarkMode: () => void;
 }
@@ -52,6 +57,9 @@ export default function Sidebar({
   onOpenCommandPalette,
   a2aStatus,
   updateAvailable,
+  updatePhase,
+  updateVersion,
+  onRestartToUpdate,
   darkMode,
   onToggleDarkMode,
 }: SidebarProps) {
@@ -228,8 +236,20 @@ export default function Sidebar({
         </section>
       </div>
 
-      {/* Bottom Pinned: Settings + subtle status & theme */}
-      <div className="border-t border-[var(--stroke-border)] p-2.5 space-y-1">
+      {/* Bottom Pinned: Optional Restart-to-Update pill + Settings + subtle status & theme */}
+      <div className="border-t border-[var(--stroke-border)] p-2.5 space-y-1.5">
+        {updatePhase === "ready" && (
+          <button
+            type="button"
+            onClick={onRestartToUpdate}
+            className="stroke-primary-gradient flex h-8 w-full items-center justify-center gap-1.5 rounded-lg px-2.5 text-[12px] font-semibold cursor-pointer"
+          >
+            <RefreshCw className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate">
+              Restart to Update{updateVersion ? ` (${updateVersion})` : ""}
+            </span>
+          </button>
+        )}
         <button
           type="button"
           onClick={() => onSelectView(activeView === "settings" ? "chat" : "settings")}

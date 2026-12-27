@@ -39,6 +39,7 @@ import type {
   StrokeSettings,
   UnifiedMcpServer,
   UpdateInfo,
+  UpdatePhase,
   UpdateProgressEvent,
 } from "../types/stroke";
 import AgentsView from "./AgentsView";
@@ -60,6 +61,8 @@ interface SettingsViewProps {
   skills: SkillSummary[];
   mcpServers: UnifiedMcpServer[];
   updateInfo: UpdateInfo | null;
+  updatePhase: UpdatePhase;
+  updateError: string | null;
   updateProgress: UpdateProgressEvent | null;
   checkingUpdate: boolean;
   downloadingUpdate: boolean;
@@ -93,6 +96,7 @@ interface SettingsViewProps {
   onSyncA2aMcp: () => Promise<McpSyncSummary>;
   onCheckUpdate: () => Promise<void>;
   onDownloadUpdate: () => Promise<void>;
+  onRestartToUpdate: () => Promise<void>;
 }
 
 const TABS: { id: SettingsTab; label: string; icon: typeof SlidersHorizontal }[] = [
@@ -120,6 +124,8 @@ export default function SettingsView(props: SettingsViewProps) {
     skills,
     mcpServers,
     updateInfo,
+    updatePhase,
+    updateError,
     updateProgress,
     checkingUpdate,
     downloadingUpdate,
@@ -153,6 +159,7 @@ export default function SettingsView(props: SettingsViewProps) {
     onSyncA2aMcp,
     onCheckUpdate,
     onDownloadUpdate,
+    onRestartToUpdate,
   } = props;
 
   const [portDraft, setPortDraft] = useState<string>(String(settings.a2aPort));
@@ -814,31 +821,54 @@ export default function SettingsView(props: SettingsViewProps) {
                   <div className="flex items-start justify-between gap-3">
                     <div>
                       <div className="text-sm font-semibold">
-                        {updateInfo?.updateAvailable
-                          ? `Stroke v${updateInfo.latestVersion} is available`
-                          : `Stroke v${updateInfo?.currentVersion ?? "1.1.3"}`}
+                        {updatePhase === "ready"
+                          ? `Stroke v${updateInfo?.latestVersion ?? ""} is ready`
+                          : updatePhase === "downloading"
+                            ? `Downloading Stroke v${updateInfo?.latestVersion ?? ""}…`
+                            : updateInfo?.updateAvailable
+                              ? `Stroke v${updateInfo.latestVersion} is available`
+                              : `Stroke v${updateInfo?.currentVersion ?? "1.2.0"}`}
                       </div>
                       <p className="mt-1 text-xs text-[var(--stroke-ink-muted)]">
-                        {updateInfo?.updateAvailable
-                          ? `Installer matched: ${updateInfo.assetName ?? "open release page to download"}`
-                          : "You are on the latest release from GitHub."}
+                        {updatePhase === "ready"
+                          ? "Downloaded and signature-verified. Restart to apply in place — no separate installer needed."
+                          : updatePhase === "downloading"
+                            ? "Staging update quietly in the background…"
+                            : updateInfo?.updateAvailable
+                              ? "Downloads and verifies in place, then restarts Stroke."
+                              : updateError
+                                ? updateError
+                                : "You are on the latest release from GitHub."}
                       </p>
                     </div>
-                    {updateInfo?.updateAvailable && updateInfo.assetUrl && (
+                    {updatePhase === "ready" ? (
                       <button
                         type="button"
-                        disabled={downloadingUpdate}
-                        onClick={() => void onDownloadUpdate()}
-                        className="stroke-primary-gradient inline-flex h-8 items-center gap-1.5 rounded-lg px-3.5 text-xs font-semibold disabled:opacity-60 cursor-pointer"
+                        onClick={() => void onRestartToUpdate()}
+                        className="stroke-primary-gradient inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-3.5 text-xs font-semibold cursor-pointer"
                       >
-                        {downloadingUpdate ? (
+                        <RefreshCw className="h-3.5 w-3.5" />
+                        <span>Restart to Update</span>
+                      </button>
+                    ) : updateInfo?.updateAvailable ? (
+                      <button
+                        type="button"
+                        disabled={downloadingUpdate || updatePhase === "downloading"}
+                        onClick={() => void onDownloadUpdate()}
+                        className="stroke-primary-gradient inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-3.5 text-xs font-semibold disabled:opacity-60 cursor-pointer"
+                      >
+                        {downloadingUpdate || updatePhase === "downloading" ? (
                           <Loader2 className="h-3.5 w-3.5 animate-spin" />
                         ) : (
                           <Download className="h-3.5 w-3.5" />
                         )}
-                        <span>{downloadingUpdate ? "Downloading…" : "Download & Install"}</span>
+                        <span>
+                          {downloadingUpdate || updatePhase === "downloading"
+                            ? "Downloading…"
+                            : "Download Update"}
+                        </span>
                       </button>
-                    )}
+                    ) : null}
                   </div>
 
                   {updateProgress && (
@@ -851,7 +881,7 @@ export default function SettingsView(props: SettingsViewProps) {
                       </div>
                       <div className="flex justify-between font-mono text-[10px] text-[var(--stroke-ink-muted)]">
                         <span>
-                          {updateProgress.done ? "Ready — installer opened" : `${updateProgress.percent}%`}
+                          {updateProgress.done ? "Verified — ready to restart" : `${updateProgress.percent}%`}
                         </span>
                         <span>
                           {(updateProgress.downloadedBytes / 1024 / 1024).toFixed(1)} MB
@@ -931,7 +961,7 @@ export default function SettingsView(props: SettingsViewProps) {
                       </p>
                     </div>
                     <span className="shrink-0 rounded-full border border-[var(--stroke-border)] px-2.5 py-0.5 font-mono text-[10.5px] text-[var(--stroke-ink-muted)]">
-                      v{updateInfo?.currentVersion ?? "1.1.3"}
+                      v{updateInfo?.currentVersion ?? "1.2.0"}
                     </span>
                   </div>
 

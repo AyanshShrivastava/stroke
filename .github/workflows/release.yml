@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag (e.g. v1.1.3)"
+        description: "Release tag (e.g. v1.2.0)"
         required: true
-        default: "v1.1.3"
+        default: "v1.2.0"
 
 permissions:
   contents: write
@@ -67,13 +67,19 @@ jobs:
 
       - run: npm install --no-audit --no-fund
 
+      - name: Bundle latest Node.js 24 LTS runtime
+        run: node scripts/bundle-node.mjs --target ${{ matrix.target }}
+
       - name: Build & Upload Tauri Desktop Installers
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           APPLE_SIGNING_IDENTITY: "-"
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
         with:
           tagName: ${{ github.event.inputs.tag || github.ref_name }}
+          includeUpdaterJson: true
           releaseName: "Stroke ${{ github.event.inputs.tag || github.ref_name }}"
           releaseBody: |
             ## Stroke Desktop Installers

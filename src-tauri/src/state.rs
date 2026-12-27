@@ -40,7 +40,7 @@ impl Default for StrokeSettings {
             // Users start from 0 MCP servers; Stroke never auto-imports or pre-fills MCP configs.
             auto_sync_a2a_mcp: false,
             auto_check_updates: true,
-            auto_download_updates: false,
+            auto_download_updates: true,
             routing_mode: "auto".to_string(),
             theme: "dark".to_string(),
             setup_completed: false,

@@ -17,7 +17,9 @@
     "dialog:allow-message",
     "notification:default",
     "opener:allow-open-url",
+    "process:allow-restart",
     "store:default",
+    "updater:default",
     "window-state:default"
   ]
 }

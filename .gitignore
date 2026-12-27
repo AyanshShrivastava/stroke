@@ -28,3 +28,7 @@ __pycache__/
 # Logs
 *.log
 npm-debug.log*
+
+# Bundled Node runtime (fetched during release build)
+src-tauri/resources/node/*
+!src-tauri/resources/node/.gitkeep
