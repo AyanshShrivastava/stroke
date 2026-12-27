@@ -316,8 +316,8 @@ function MainStrokeApp() {
         }
         pendingUpdateRef.current = null;
         setUpdateInfo({
-          currentVersion: "1.2.0",
-          latestVersion: "1.2.0",
+          currentVersion: "1.2.1",
+          latestVersion: "1.2.1",
           updateAvailable: false,
           releaseUrl: "https://github.com/AyanshShrivastava/stroke/releases/latest",
           assetName: null,

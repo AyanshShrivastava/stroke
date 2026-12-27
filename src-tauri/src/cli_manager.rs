@@ -195,6 +195,7 @@ fn login_shell_path() -> Option<&'static str> {
         .as_deref()
 }
 
+#[cfg(not(target_os = "windows"))]
 fn push_opt_node_bins(root: &Path, push_dir: &mut impl FnMut(PathBuf)) {
     let opt = root.join("opt");
     if let Ok(entries) = std::fs::read_dir(opt) {

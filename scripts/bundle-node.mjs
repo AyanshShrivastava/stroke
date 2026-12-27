@@ -91,11 +91,16 @@ async function main() {
   fs.mkdirSync(extractRoot, { recursive: true });
 
   if (spec.ext === "zip") {
-    execFileSync(
-      "powershell",
-      ["-NoProfile", "-Command", `Expand-Archive -Path '${archivePath}' -DestinationPath '${extractRoot}' -Force`],
-      { stdio: "inherit" }
-    );
+    // Use Windows built-in bsdtar (avoids PowerShell 5.1/7 Archive module collision)
+    try {
+      execFileSync("tar", ["-xf", archivePath, "-C", extractRoot], { stdio: "inherit" });
+    } catch {
+      execFileSync(
+        "pwsh",
+        ["-NoProfile", "-Command", `$ErrorActionPreference='Stop'; Expand-Archive -LiteralPath '${archivePath}' -DestinationPath '${extractRoot}' -Force`],
+        { stdio: "inherit" }
+      );
+    }
   } else if (spec.ext === "tar.gz") {
     execFileSync("tar", ["-xzf", archivePath, "-C", extractRoot], { stdio: "inherit" });
   } else {
@@ -113,6 +118,10 @@ async function main() {
     const nmSrc = path.join(unpacked, "node_modules", "npm");
     if (fs.existsSync(nmSrc)) {
       fs.cpSync(nmSrc, path.join(OUT_DIR, "node_modules", "npm"), { recursive: true });
+    }
+    const stagedNode = path.join(OUT_DIR, "node.exe");
+    if (!fs.existsSync(stagedNode) || fs.statSync(stagedNode).size < 10_000_000) {
+      throw new Error(`Expected bundled Windows node.exe (>10 MB) at ${stagedNode}`);
     }
   } else {
     const outBin = path.join(OUT_DIR, "bin");
@@ -135,6 +144,10 @@ async function main() {
     ]) {
       const linkPath = path.join(outBin, linkName);
       fs.symlinkSync(relTarget, linkPath);
+    }
+    const stagedNode = path.join(outBin, "node");
+    if (!fs.existsSync(stagedNode) || fs.statSync(stagedNode).size < 10_000_000) {
+      throw new Error(`Expected bundled node binary (>10 MB) at ${stagedNode}`);
     }
   }
 

@@ -1,5 +1,5 @@
 const REPO = "AyanshShrivastava/stroke";
-const FALLBACK_VERSION = "1.2.0";
+const FALLBACK_VERSION = "1.2.1";
 
 const FALLBACK_ASSETS = {
   "mac-arm": {
