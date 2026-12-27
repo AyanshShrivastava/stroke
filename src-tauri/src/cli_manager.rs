@@ -432,7 +432,8 @@ pub fn logout_cli_silently(cli_id: &str) {
 }
 
 pub fn parse_freebuff_doctor_signed_in(output: &str) -> bool {
-    output.to_lowercase().contains("a sign-in is saved")
+    let lower = output.to_lowercase();
+    !lower.contains("not signed in") && lower.contains("a sign-in is saved")
 }
 
 pub fn parse_opencode_auth_list(output: &str) -> bool {
@@ -452,12 +453,17 @@ pub fn parse_opencode_auth_list(output: &str) -> bool {
 
 pub fn parse_kilo_account_status(output: &str) -> bool {
     let lower = output.to_lowercase();
-    lower.contains("signed in to kilo")
-        || (lower.contains("signed in") && !lower.contains("not signed in"))
+    if lower.contains("not signed in") || lower.contains("signed out") {
+        return false;
+    }
+    lower.contains("signed in to kilo") || lower.contains("signed in")
 }
 
 pub fn parse_oauth_success_text(output: &str) -> bool {
     let lower = output.to_lowercase();
+    if lower.contains("not signed in") {
+        return false;
+    }
     [
         "successfully signed in",
         "you are now signed in",
