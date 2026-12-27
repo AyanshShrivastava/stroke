@@ -318,8 +318,8 @@ function MainStrokeApp() {
         }
         pendingUpdateRef.current = null;
         setUpdateInfo({
-          currentVersion: "1.2.4",
-          latestVersion: "1.2.4",
+          currentVersion: "1.2.5",
+          latestVersion: "1.2.5",
           updateAvailable: false,
           releaseUrl: "https://github.com/AyanshShrivastava/stroke/releases/latest",
           assetName: null,
@@ -600,7 +600,7 @@ function MainStrokeApp() {
     if (!inTauri) return;
     try {
       const info = await strokeApi.startFreshOauth(agentId);
-      await refreshPtys();
+      await Promise.all([refreshPtys(), refreshEnv()]);
       setActivePtyId(info.id);
       await strokeApi.openTerminalWindow(info.id, info.agentId, info.title);
       showToast(`Opened brand-new OAuth for ${agentId} — it will switch to Ready automatically.`);

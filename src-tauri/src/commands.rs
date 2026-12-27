@@ -2,8 +2,9 @@ use crate::a2a_manager::A2AStatus;
 use crate::api_keys::{load_api_keys, save_api_keys as persist_api_keys, status_from_keys, to_env_map, ApiKeysStatus};
 use crate::cli_manager::{
     clear_oauth_completed, cli_auth_file_updated_since, detect_cli_real_auth,
-    detect_environment_with_auth, install_cli, logout_cli_silently, mark_oauth_completed,
-    parse_oauth_success_text, upgrade_node_latest, CliStatus, RuntimeEnvironment,
+    detect_environment_with_auth, freepi_ready_for_login_command, install_cli,
+    logout_cli_silently, mark_oauth_completed, parse_oauth_success_text, upgrade_node_latest,
+    CliStatus, RuntimeEnvironment,
 };
 use crate::mcp_sync::{
     ensure_a2a_mcp_registered, list_unified_mcp_servers, remove_mcp_all_clients,
@@ -75,6 +76,7 @@ pub async fn start_fresh_oauth(
         "freebuff" => vec!["login".into()],
         "opencode" => vec!["auth".into(), "login".into()],
         "kilo" => vec!["account".into(), "login".into()],
+        "freepi" => vec!["--new".into()],
         _ => vec![],
     };
     let title = format!(
@@ -99,6 +101,7 @@ pub async fn start_fresh_oauth(
         let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(300);
         let mut saw_output = String::new();
         let mut poll_ticks = 0u32;
+        let mut sent_freepi_login = false;
 
         loop {
             if tokio::time::Instant::now() >= deadline {
@@ -110,8 +113,8 @@ pub async fn start_fresh_oauth(
             {
                 if id == watch_pty_id {
                     saw_output.push_str(&chunk);
-                    if saw_output.len() > 8192 {
-                        let start = saw_output.len() - 8192;
+                    if saw_output.len() > 16384 {
+                        let start = saw_output.len() - 16384;
                         let safe = saw_output
                             .char_indices()
                             .find(|(i, _)| *i >= start)
@@ -137,7 +140,12 @@ pub async fn start_fresh_oauth(
             let text_ok = parse_oauth_success_text(&saw_output);
             let file_ok = cli_auth_file_updated_since(&watch_cli, started_at);
 
-            let cli_check_ok = if !still_running || text_ok || file_ok || poll_ticks % 2 == 0 {
+            let cli_check_ok = if watch_cli == "freepi"
+                || !still_running
+                || text_ok
+                || file_ok
+                || poll_ticks % 2 == 0
+            {
                 let cid = watch_cli.clone();
                 tauri::async_runtime::spawn_blocking(move || detect_cli_real_auth(&cid))
                     .await
@@ -146,8 +154,34 @@ pub async fn start_fresh_oauth(
                 false
             };
 
+            // `free-pi-cli --new` starts a guest trial when credentials are missing instead of
+            // opening OAuth directly. Once the user clears consent/Secret Shield and the TUI
+            // editor mounts, send `/login` once (after the 350ms startup newline guard expires).
+            if watch_cli == "freepi"
+                && still_running
+                && !sent_freepi_login
+                && !cli_check_ok
+                && freepi_ready_for_login_command(&saw_output)
+            {
+                sent_freepi_login = true;
+                tokio::time::sleep(std::time::Duration::from_millis(600)).await;
+                let still_alive = watch_pty
+                    .list()
+                    .iter()
+                    .any(|s| s.id == watch_pty_id && s.running);
+                if still_alive {
+                    let _ = watch_pty.write(&watch_pty_id, "/login");
+                    tokio::time::sleep(std::time::Duration::from_millis(120)).await;
+                    let _ = watch_pty.write(&watch_pty_id, "\r");
+                }
+            }
+
             // Flip to Ready automatically as soon as fresh sign-in succeeds
-            let verified = if matches!(watch_cli.as_str(), "opencode" | "kilo") {
+            let verified = if watch_cli == "freepi" {
+                // Guest trials also write `credentials.json`, so require a real non-guest,
+                // non-expired JWT from `detect_cli_real_auth("freepi")`.
+                cli_check_ok
+            } else if matches!(watch_cli.as_str(), "opencode" | "kilo") {
                 // We ran logout first, so real auth == true proves a brand-new OAuth succeeded!
                 cli_check_ok || text_ok || file_ok
             } else {
@@ -240,7 +274,7 @@ pub async fn bootstrap_stroke(app: AppHandle, state: State<'_, AppState>) -> Res
         return Err("Please install Freebuff before completing setup (it is Stroke's primary agent).".into());
     }
     if !fb.map(|c| c.authenticated).unwrap_or(false) {
-        return Err("Please complete brand-new Freebuff OAuth sign-in before launching Stroke.".into());
+        return Err("Freebuff is not signed in. Click \"Sign In (OAuth)\" on Freebuff and finish browser sign-in before launching Stroke.".into());
     }
 
     let settings = state.settings.lock().clone();

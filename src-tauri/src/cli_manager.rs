@@ -1,3 +1,5 @@
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use base64::Engine;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
 use std::io::{BufRead, BufReader};
@@ -132,7 +134,7 @@ pub fn cli_specs() -> Vec<CliSpec> {
             role: "Systems & Game-Logic Peer".into(),
             config_path: freepi_cfg,
             skills_path: agents_skills,
-            login_command: vec!["free-pi-cli".into()],
+            login_command: vec!["free-pi-cli".into(), "--new".into()],
             docs_url: "https://freepi.ai/download".into(),
             fallback_npx: Some("free-pi-cli@latest".into()),
         },
@@ -418,9 +420,12 @@ pub fn logout_cli_silently(cli_id: &str) {
     let args: &[&str] = match cli_id {
         "opencode" => &["auth", "logout"],
         "kilo" => &["account", "logout"],
+        "freepi" => &["logout"],
         _ => return,
     };
-    if let Some(bin) = find_binary(cli_id) {
+    let bin = spec_by_id(cli_id)
+        .and_then(|spec| spec.binary_names.iter().find_map(|b| find_binary(b)));
+    if let Some(bin) = bin {
         let _ = Command::new(bin)
             .args(args)
             .env("PATH", best_runtime_path())
@@ -428,7 +433,139 @@ pub fn logout_cli_silently(cli_id: &str) {
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .status();
+    } else if cli_id == "freepi" {
+        // npx fallback: no local binary to run `free-pi-cli logout`, so clear stale credentials directly.
+        let agent_dir = home_dir().join(".free-pi/agent");
+        let _ = std::fs::remove_file(agent_dir.join("credentials.json"));
+        let _ = std::fs::remove_file(agent_dir.join("pending-login.json"));
     }
+}
+
+/// Validates a Freepi `credentials.json` payload without exposing or logging the token.
+/// Rejects guest trial tokens (`claims.guest == true`) and expired tokens (`claims.exp <= now_unix_secs`).
+pub fn is_valid_freepi_credentials_json(raw: &str, now_unix_secs: i64) -> bool {
+    let Ok(root) = serde_json::from_str::<serde_json::Value>(raw) else {
+        return false;
+    };
+    let Some(token) = root.get("token").and_then(|v| v.as_str()) else {
+        return false;
+    };
+    if token.trim().is_empty() {
+        return false;
+    }
+    let mut parts = token.split('.');
+    let (Some(header), Some(payload), Some(sig), None) =
+        (parts.next(), parts.next(), parts.next(), parts.next())
+    else {
+        return false;
+    };
+    if header.is_empty() || payload.is_empty() || sig.is_empty() {
+        return false;
+    }
+    let Ok(decoded) = URL_SAFE_NO_PAD.decode(payload.trim_end_matches('=')) else {
+        return false;
+    };
+    let Ok(claims) = serde_json::from_slice::<serde_json::Value>(&decoded) else {
+        return false;
+    };
+    let Some(obj) = claims.as_object() else {
+        return false;
+    };
+    if obj.get("guest").and_then(|v| v.as_bool()) == Some(true) {
+        return false;
+    }
+    if let Some(exp_val) = obj.get("exp") {
+        let exp_secs = exp_val
+            .as_i64()
+            .or_else(|| exp_val.as_f64().filter(|f| f.is_finite()).map(|f| f as i64));
+        match exp_secs {
+            Some(exp) if exp > now_unix_secs => {}
+            _ => return false,
+        }
+    }
+    true
+}
+
+/// Strips common ANSI CSI, OSC, and 2-byte escape sequences for lightweight prompt matching.
+pub fn strip_ansi_basic(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut chars = raw.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\x1b' {
+            match chars.peek().copied() {
+                Some('[') => {
+                    chars.next();
+                    for nc in chars.by_ref() {
+                        if ('@'..='~').contains(&nc) {
+                            break;
+                        }
+                    }
+                }
+                Some(']') => {
+                    chars.next();
+                    while let Some(nc) = chars.next() {
+                        if nc == '\x07' {
+                            break;
+                        }
+                        if nc == '\x1b' && chars.peek() == Some(&'\\') {
+                            chars.next();
+                            break;
+                        }
+                    }
+                }
+                Some(_) => {
+                    chars.next();
+                }
+                None => {}
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// Returns true once `free-pi-cli --new` has passed consent / Secret Shield prompts and rendered
+/// its interactive TUI editor without already being inside an OAuth sign-in screen.
+pub fn freepi_ready_for_login_command(raw_output: &str) -> bool {
+    let lower = strip_ansi_basic(raw_output).to_lowercase();
+    let editor_pos = [
+        "/help for commands",
+        "try \"explain this repo\"",
+        "try \"build a small web app\"",
+        "try \"check disk & memory\"",
+    ]
+    .iter()
+    .filter_map(|marker| lower.rfind(marker))
+    .max();
+    let Some(editor_idx) = editor_pos else {
+        return false;
+    };
+    let tail = &lower[editor_idx..];
+    let blocking_after = [
+        "accept? [y/n]",
+        "enable secret shield",
+        "sign in to freepi",
+        "confirmation code",
+        "waiting for browser sign-in",
+        "waiting for github",
+        "github.com/login/device",
+        "opening your browser to connect",
+        "no browser here. open this link",
+    ];
+    if blocking_after.iter().any(|m| tail.contains(m)) {
+        return false;
+    }
+    let login_already_started = [
+        "sign in to freepi",
+        "confirmation code",
+        "waiting for browser sign-in",
+        "waiting for github",
+        "github.com/login/device",
+        "opening your browser to connect",
+        "no browser here. open this link",
+    ];
+    !login_already_started.iter().any(|m| lower.contains(m))
 }
 
 pub fn parse_freebuff_doctor_signed_in(output: &str) -> bool {
@@ -474,6 +611,8 @@ pub fn parse_oauth_success_text(output: &str) -> bool {
         "credentials saved",
         "signed in to kilo",
         "sign-in complete",
+        "type /usage to see your allowance",
+        "signed in. your conversation continues",
     ]
     .iter()
     .any(|m| lower.contains(m))
@@ -515,7 +654,9 @@ pub fn detect_cli_real_auth(cli_id: &str) -> bool {
             false
         }
         "opencode" => {
-            if let Some(bin) = find_binary("opencode") {
+            let bin = spec_by_id("opencode")
+                .and_then(|s| s.binary_names.iter().find_map(|b| find_binary(b)));
+            if let Some(bin) = bin {
                 if let Ok(out) = Command::new(bin)
                     .args(["auth", "list"])
                     .env("PATH", best_runtime_path())
@@ -524,16 +665,18 @@ pub fn detect_cli_real_auth(cli_id: &str) -> bool {
                     .stderr(Stdio::piped())
                     .output()
                 {
-                    let text = String::from_utf8_lossy(&out.stdout);
-                    if out.status.success() && parse_opencode_auth_list(&text) {
-                        return true;
+                    if out.status.success() {
+                        let text = String::from_utf8_lossy(&out.stdout);
+                        return parse_opencode_auth_list(&text);
                     }
                 }
             }
             non_empty_credential_file(&home.join(".local/share/opencode/auth.json"))
         }
         "kilo" => {
-            if let Some(bin) = find_binary("kilo").or_else(|| find_binary("kilocode")) {
+            let bin = spec_by_id("kilo")
+                .and_then(|s| s.binary_names.iter().find_map(|b| find_binary(b)));
+            if let Some(bin) = bin {
                 if let Ok(out) = Command::new(bin)
                     .args(["account", "status"])
                     .env("PATH", best_runtime_path())
@@ -547,17 +690,27 @@ pub fn detect_cli_real_auth(cli_id: &str) -> bool {
                         String::from_utf8_lossy(&out.stdout),
                         String::from_utf8_lossy(&out.stderr)
                     );
-                    if parse_kilo_account_status(&combined) {
-                        return true;
+                    let lower = combined.to_lowercase();
+                    if out.status.success()
+                        || lower.contains("not signed in")
+                        || lower.contains("signed out")
+                    {
+                        return parse_kilo_account_status(&combined);
                     }
                 }
             }
             non_empty_credential_file(&home.join(".local/share/kilo/auth.json"))
         }
         "freepi" => {
-            let agent_dir = home.join(".free-pi/agent");
-            non_empty_credential_file(&agent_dir.join("credentials.json"))
-                || non_empty_credential_file(&agent_dir.join("auth.json"))
+            let creds_path = home.join(".free-pi/agent/credentials.json");
+            let Ok(raw) = std::fs::read_to_string(creds_path) else {
+                return false;
+            };
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs() as i64)
+                .unwrap_or(0);
+            is_valid_freepi_credentials_json(&raw, now)
         }
         _ => false,
     }
@@ -574,10 +727,7 @@ pub fn cli_auth_file_updated_since(cli_id: &str, since: std::time::SystemTime) -
         ],
         "opencode" => vec![home.join(".local/share/opencode/auth.json")],
         "kilo" => vec![home.join(".local/share/kilo/auth.json")],
-        "freepi" => vec![
-            home.join(".free-pi/agent/credentials.json"),
-            home.join(".free-pi/agent/auth.json"),
-        ],
+        "freepi" => vec![home.join(".free-pi/agent/credentials.json")],
         _ => vec![],
     };
     paths.iter().any(|p| file_modified_after(p, since))
@@ -683,14 +833,15 @@ pub fn detect_environment_with_auth(app_data_dir: Option<&Path>) -> RuntimeEnvir
             let version = found.as_deref().and_then(|p| read_version(p, &["--version"]));
             let is_freepi = spec.id == "freepi";
             let is_installed = found.is_some();
-            // Trust explicit Stroke OAuth marker OR real CLI sign-in status!
-            let authenticated = is_installed
-                && (oauth_map.contains_key(&spec.id) || detect_cli_real_auth(&spec.id));
-            if authenticated {
-                if let Some(dir) = app_data_dir {
+            // Always verify real CLI auth status so logged-out, guest, or expired sessions never stick as Ready.
+            let authenticated = is_installed && detect_cli_real_auth(&spec.id);
+            if let Some(dir) = app_data_dir {
+                if authenticated {
                     if !oauth_map.contains_key(&spec.id) {
                         let _ = mark_oauth_completed(dir, &spec.id);
                     }
+                } else if oauth_map.contains_key(&spec.id) {
+                    let _ = clear_oauth_completed(dir, &spec.id);
                 }
             }
             CliStatus {
@@ -988,13 +1139,122 @@ mod tests {
     }
 
     #[test]
+    fn validates_freepi_jwt_credentials_without_accepting_guest_or_expired() {
+        let now: i64 = 1_800_000_000;
+        let make_creds = |claims_json: &str, pad: bool| {
+            let header = URL_SAFE_NO_PAD.encode(r#"{"alg":"HS256","typ":"JWT"}"#);
+            let payload = if pad {
+                base64::engine::general_purpose::URL_SAFE.encode(claims_json)
+            } else {
+                URL_SAFE_NO_PAD.encode(claims_json)
+            };
+            let jwt = format!("{header}.{payload}.signature_part");
+            serde_json::json!({ "token": jwt, "issuer": "https://api.freepi.ai" }).to_string()
+        };
+
+        assert!(is_valid_freepi_credentials_json(
+            &make_creds(r#"{"sub":"u_123","iat":1799999000,"exp":1800003600}"#, false),
+            now
+        ));
+        assert!(is_valid_freepi_credentials_json(
+            &make_creds(r#"{"sub":"u_123","guest":false,"exp":1800000001}"#, true),
+            now
+        ));
+        assert!(is_valid_freepi_credentials_json(
+            &make_creds(r#"{"sub":"u_123","iat":1799999000}"#, false),
+            now
+        ));
+        assert!(!is_valid_freepi_credentials_json(
+            &make_creds(r#"{"sub":"g_1","guest":true,"exp":1800003600}"#, false),
+            now
+        ));
+        assert!(!is_valid_freepi_credentials_json(
+            &make_creds(r#"{"sub":"u_123","exp":1800000000}"#, false),
+            now
+        ));
+        assert!(!is_valid_freepi_credentials_json(
+            &make_creds(r#"{"sub":"u_123","exp":1799999999}"#, false),
+            now
+        ));
+        assert!(!is_valid_freepi_credentials_json(
+            &make_creds(r#"{"sub":"u_123","exp":"soon"}"#, false),
+            now
+        ));
+        assert!(!is_valid_freepi_credentials_json(
+            &make_creds(r#"{"sub":"u_123","exp":null}"#, false),
+            now
+        ));
+        assert!(!is_valid_freepi_credentials_json("{}", now));
+        assert!(!is_valid_freepi_credentials_json(r#"{"token":""}"#, now));
+        assert!(!is_valid_freepi_credentials_json(r#"{"token":"not-a-jwt"}"#, now));
+        assert!(!is_valid_freepi_credentials_json(r#"{"token":"a..c"}"#, now));
+        assert!(!is_valid_freepi_credentials_json("not json at all", now));
+    }
+
+    #[test]
     fn parses_real_cli_auth_outputs_accurately() {
-        assert!(parse_freebuff_doctor_signed_in("### Passed\n- A sign-in is saved\n"));
+        let freebuff_real = "\
+## Freebuff diagnostics
+
+- Freebuff CLI 0.2.39 on darwin arm64
+- Scanned 2026-12-27T16:23:35.373Z in 1.8 s, paths redacted
+- 3 warnings found.
+
+### Warning: A file was locked by another program
+
+`log.file-busy` (environment)
+
+### Warning: Memory is almost full (0.1 GB free)
+
+`system.memory-low` (system)
+
+### Note: 3 Node installs on your PATH
+
+`node.several` (install)
+
+### Passed
+
+- A sign-in is saved
+- Your clock is in sync
+- Enough disk space
+- Git is installed
+";
+        assert!(parse_freebuff_doctor_signed_in(freebuff_real));
         assert!(!parse_freebuff_doctor_signed_in("### Warnings\n- Not signed in\n"));
-        assert!(parse_opencode_auth_list("OpenCode   user@example.com   stored\n"));
+        assert!(parse_opencode_auth_list(
+            "GitHub Copilot  GitHub Copilot              stored\nOpenCode        dev@example.com  stored\n"
+        ));
         assert!(!parse_opencode_auth_list("No credentials stored\n"));
         assert!(parse_kilo_account_status("Signed in to Kilo\nSelected account: Personal\n"));
         assert!(!parse_kilo_account_status("Not signed in to Kilo\n"));
         assert!(parse_oauth_success_text("You are now signed in as dev!"));
+        assert!(parse_oauth_success_text(
+            "Signed in as @dev. Type /usage to see your allowance and credits."
+        ));
+        assert!(parse_oauth_success_text(
+            "Signed in. Your conversation continues — full daily allowance is unlocked."
+        ));
+    }
+
+    #[test]
+    fn detects_freepi_ready_for_login_command_safely() {
+        let consent = "Freepi is free. In exchange, we show you ads.\nAccept? [y/N] ";
+        assert!(!freepi_ready_for_login_command(consent));
+        let shield = "● Secret Shield · local privacy\n  Enter / Y Enable Secret Shield\n";
+        assert!(!freepi_ready_for_login_command(shield));
+        let guest_tui = format!(
+            "{consent}\nYou're on a short guest trial — ads pay for it.\n\x1b[2mTry \"explain this repo\" · /help for commands\x1b[0m\n"
+        );
+        assert!(freepi_ready_for_login_command(&guest_tui));
+        let already_login = format!(
+            "{guest_tui}\nSign in to Freepi\nConfirmation code: ABCD-1234\n"
+        );
+        assert!(!freepi_ready_for_login_command(&already_login));
+        let fallback_login = "Sign in to Freepi with GitHub\nWaiting for GitHub…\n";
+        assert!(!freepi_ready_for_login_command(fallback_login));
+        assert_eq!(
+            cli_specs().into_iter().find(|s| s.id == "freepi").unwrap().login_command,
+            vec!["free-pi-cli".to_string(), "--new".to_string()]
+        );
     }
 }
