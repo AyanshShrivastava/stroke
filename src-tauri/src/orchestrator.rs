@@ -531,10 +531,6 @@ impl Orchestrator {
             "freebuff.com",
             "/model to change",
             "(/ for commands)",
-            "press ctrl+c",
-            "ctrl+c again",
-            "ctrl+c to ",
-            "shift+tab to ",
             "navigate to your project folder",
             "select project directory",
             "opentui-notifications",
@@ -543,6 +539,13 @@ impl Orchestrator {
             "99;i=opentui",
         ];
         if chrome_substrings.iter().any(|s| lower.contains(s)) {
+            return true;
+        }
+        // Only treat standalone key-hint footer lines as chrome, never prose like "You can press Ctrl+C to stop..."
+        if ["press ctrl+c", "ctrl+c again", "ctrl+c to ", "shift+tab to "]
+            .iter()
+            .any(|p| lower.starts_with(p))
+        {
             return true;
         }
 
