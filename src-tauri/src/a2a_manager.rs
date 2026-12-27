@@ -238,7 +238,6 @@ impl A2AManager {
                 "ok": null
             }));
             Self::copy_a2a_source(&src, &target)?;
-            let _ = std::fs::write(&stamp_path, app_version);
         }
         if !target.join("package.json").is_file() {
             return Err("A2A Hub source files not found.".into());
@@ -339,6 +338,9 @@ impl A2AManager {
                     return Err(format!("A2A build failed: {msg}"));
                 }
             }
+        }
+        if needs_refresh {
+            let _ = std::fs::write(&stamp_path, app_version);
         }
         let _ = app.emit("setup:log", serde_json::json!({
             "target": "a2a",
@@ -536,7 +538,9 @@ impl A2AManager {
                 .output()
                 .map_err(|e| format!("git clone failed: {e}"))?;
             if clone.status.success() {
-                let _ = Self::copy_a2a_source(&staging, &target);
+                Self::copy_a2a_source(&staging, &target).inspect_err(|_| {
+                    let _ = std::fs::remove_dir_all(&staging);
+                })?;
             }
             let _ = std::fs::remove_dir_all(&staging);
             clone
@@ -580,7 +584,7 @@ impl A2AManager {
                     // Recover cleanly from stalled SSE connections (A2A sends keepalive every 20s)
                     match tokio::time::timeout(Duration::from_secs(60), bytes_stream.next()).await {
                         Ok(Some(Ok(bytes))) => {
-                            buffer.push_str(&String::from_utf8_lossy(&bytes));
+                            buffer.push_str(&String::from_utf8_lossy(&bytes).replace("\r\n", "\n"));
                             while let Some(pos) = buffer.find("\n\n") {
                                 let frame = buffer[..pos].to_string();
                                 buffer.drain(..pos + 2);

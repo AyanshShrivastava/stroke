@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import {
   ArrowUp,
@@ -54,6 +54,272 @@ const QUICK_PROMPTS = [
 
 function fileNameFromPath(p: string): string {
   return p.split(/[/\\]/).filter(Boolean).pop() || p;
+}
+
+type MarkdownBlock =
+  | { type: "paragraph"; lines: string[] }
+  | { type: "code"; lang: string; code: string }
+  | { type: "list"; ordered: boolean; start: number; items: { text: string; indent: number }[] };
+
+function parseMarkdownBlocks(raw: string): MarkdownBlock[] {
+  const lines = raw.replace(/\r\n?/g, "\n").split("\n");
+  const blocks: MarkdownBlock[] = [];
+  let i = 0;
+
+  while (i < lines.length) {
+    const line = lines[i];
+
+    // Blank line separates blocks
+    if (line.trim().length === 0) {
+      i += 1;
+      continue;
+    }
+
+    // Fenced code block (``` or ~~~), allowing unclosed blocks while streaming
+    const fenceMatch = line.match(/^ {0,3}(`{3,}|~{3,})([^\n]*)$/);
+    if (fenceMatch) {
+      const fenceChar = fenceMatch[1][0];
+      const fenceLen = fenceMatch[1].length;
+      const lang = fenceMatch[2].trim().split(/\s+/)[0] ?? "";
+      const codeLines: string[] = [];
+      i += 1;
+
+      while (i < lines.length) {
+        const candidate = lines[i];
+        const closeMatch = candidate.match(/^ {0,3}(`{3,}|~{3,})\s*$/);
+        if (closeMatch && closeMatch[1][0] === fenceChar && closeMatch[1].length >= fenceLen) {
+          i += 1;
+          break;
+        }
+        codeLines.push(candidate);
+        i += 1;
+      }
+
+      blocks.push({ type: "code", lang, code: codeLines.join("\n") });
+      continue;
+    }
+
+    // Bullet or numbered list block
+    const bulletMatch = line.match(/^( *)[-*]\s+(\S.*)$/);
+    const orderedMatch = line.match(/^( *)(\d+)\.\s+(\S.*)$/);
+    if (bulletMatch || orderedMatch) {
+      const ordered = Boolean(orderedMatch);
+      const start = orderedMatch ? Math.max(1, Number.parseInt(orderedMatch[2], 10) || 1) : 1;
+      const items: { text: string; indent: number }[] = [];
+
+      while (i < lines.length) {
+        const current = lines[i];
+        if (ordered) {
+          const m = current.match(/^( *)(\d+)\.\s+(\S.*)$/);
+          if (!m) break;
+          items.push({ text: m[3], indent: Math.min(3, Math.floor(m[1].length / 2)) });
+        } else {
+          const m = current.match(/^( *)[-*]\s+(\S.*)$/);
+          if (!m) break;
+          items.push({ text: m[2], indent: Math.min(3, Math.floor(m[1].length / 2)) });
+        }
+        i += 1;
+      }
+
+      blocks.push({ type: "list", ordered, start, items });
+      continue;
+    }
+
+    // Paragraph (preserves single line breaks until blank line, fence, or list)
+    const paraLines: string[] = [];
+    while (i < lines.length) {
+      const current = lines[i];
+      if (current.trim().length === 0) break;
+      if (/^ {0,3}(`{3,}|~{3,})([^\n]*)$/.test(current)) break;
+      if (/^( *)[-*]\s+(\S.*)$/.test(current)) break;
+      if (/^( *)(\d+)\.\s+(\S.*)$/.test(current)) break;
+      paraLines.push(current);
+      i += 1;
+    }
+
+    if (paraLines.length > 0) {
+      blocks.push({ type: "paragraph", lines: paraLines });
+    }
+  }
+
+  return blocks;
+}
+
+function renderInlineMarkdown(text: string, allowBold = true, keyPrefix = ""): ReactNode[] {
+  const nodes: ReactNode[] = [];
+  let cursor = 0;
+  let idx = 0;
+
+  while (cursor < text.length) {
+    const tick = text.indexOf("`", cursor);
+    const bold = allowBold ? text.indexOf("**", cursor) : -1;
+
+    let nextType: "code" | "bold" | null = null;
+    let nextPos = text.length;
+
+    if (tick !== -1 && tick < nextPos) {
+      nextType = "code";
+      nextPos = tick;
+    }
+    if (bold !== -1 && bold < nextPos) {
+      nextType = "bold";
+      nextPos = bold;
+    }
+
+    if (!nextType) {
+      nodes.push(text.slice(cursor));
+      break;
+    }
+
+    if (nextPos > cursor) {
+      nodes.push(text.slice(cursor, nextPos));
+    }
+
+    if (nextType === "code") {
+      const closeTick = text.indexOf("`", nextPos + 1);
+      if (closeTick === -1 || closeTick === nextPos + 1) {
+        nodes.push("`");
+        cursor = nextPos + 1;
+      } else {
+        nodes.push(
+          <code
+            key={`${keyPrefix}c${idx++}`}
+            className="rounded-[5px] border border-[var(--stroke-border)] bg-zinc-200/55 px-1.5 py-[1px] font-mono text-[0.87em] text-zinc-800 dark:bg-white/[0.07] dark:text-zinc-200"
+          >
+            {text.slice(nextPos + 1, closeTick)}
+          </code>
+        );
+        cursor = closeTick + 1;
+      }
+    } else {
+      const closeBold = text.indexOf("**", nextPos + 2);
+      const inner = closeBold !== -1 ? text.slice(nextPos + 2, closeBold) : "";
+      if (
+        closeBold === -1 ||
+        inner.trim().length === 0 ||
+        inner.startsWith(" ") ||
+        inner.endsWith(" ")
+      ) {
+        nodes.push("**");
+        cursor = nextPos + 2;
+      } else {
+        nodes.push(
+          <strong
+            key={`${keyPrefix}b${idx++}`}
+            className="font-semibold text-zinc-950 dark:text-white"
+          >
+            {renderInlineMarkdown(inner, false, `${keyPrefix}b${idx}`)}
+          </strong>
+        );
+        cursor = closeBold + 2;
+      }
+    }
+  }
+
+  return nodes;
+}
+
+function CodeBlock({ lang, code }: { lang: string; code: string }) {
+  const [copied, setCopied] = useState(false);
+  const timerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+    };
+  }, []);
+
+  const handleCopy = async () => {
+    try {
+      await navigator.clipboard.writeText(code);
+      setCopied(true);
+      if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+      timerRef.current = window.setTimeout(() => setCopied(false), 1500);
+    } catch {
+      // Clipboard unavailable
+    }
+  };
+
+  return (
+    <div className="my-2 overflow-hidden rounded-xl border border-white/[0.08] bg-[#141418] text-zinc-100 shadow-sm dark:border-[var(--stroke-border)] dark:bg-[#0d0d11]">
+      <div className="flex h-8 items-center justify-between gap-2 border-b border-white/[0.06] px-3.5">
+        <span className="truncate font-mono text-[10.5px] font-medium lowercase tracking-wide text-zinc-400">
+          {lang}
+        </span>
+        <button
+          type="button"
+          onClick={() => void handleCopy()}
+          aria-label={copied ? "Code copied" : "Copy code"}
+          className="inline-flex h-6 shrink-0 items-center gap-1 rounded-md px-1.5 text-[11px] font-medium text-zinc-400 hover:bg-white/[0.08] hover:text-zinc-100 cursor-pointer"
+        >
+          {copied ? (
+            <>
+              <Check className="h-3 w-3 text-emerald-400" />
+              <span>Copied</span>
+            </>
+          ) : (
+            <>
+              <Copy className="h-3 w-3" />
+              <span>Copy</span>
+            </>
+          )}
+        </button>
+      </div>
+      <pre className="stroke-scrollbar overflow-x-auto px-3.5 py-3 font-mono text-[12.5px] leading-[1.6] text-zinc-200">
+        <code>{code}</code>
+      </pre>
+    </div>
+  );
+}
+
+function MarkdownContent({ text }: { text: string }) {
+  const blocks = useMemo(() => parseMarkdownBlocks(text), [text]);
+
+  return (
+    <div className="min-w-0 space-y-2.5 text-[14px] leading-[1.68]">
+      {blocks.map((block, bIdx) => {
+        if (block.type === "code") {
+          return <CodeBlock key={`b-${bIdx}`} lang={block.lang} code={block.code} />;
+        }
+
+        if (block.type === "list") {
+          const ListTag = block.ordered ? "ol" : "ul";
+          return (
+            <ListTag
+              key={`b-${bIdx}`}
+              start={block.ordered ? block.start : undefined}
+              className={`space-y-1 pl-5 marker:text-[var(--stroke-ink-muted)] ${
+                block.ordered ? "list-decimal" : "list-disc"
+              }`}
+            >
+              {block.items.map((item, itemIdx) => (
+                <li
+                  key={`l-${bIdx}-${itemIdx}`}
+                  className="break-words pl-0.5"
+                  style={
+                    item.indent > 0 ? { marginLeft: `${item.indent * 1.1}rem` } : undefined
+                  }
+                >
+                  {renderInlineMarkdown(item.text, true, `l-${bIdx}-${itemIdx}-`)}
+                </li>
+              ))}
+            </ListTag>
+          );
+        }
+
+        return (
+          <p key={`b-${bIdx}`} className="whitespace-pre-wrap break-words">
+            {block.lines.map((line, lIdx) => (
+              <Fragment key={`p-${bIdx}-${lIdx}`}>
+                {lIdx > 0 && <br />}
+                {renderInlineMarkdown(line, true, `p-${bIdx}-${lIdx}-`)}
+              </Fragment>
+            ))}
+          </p>
+        );
+      })}
+    </div>
+  );
 }
 
 export default function UnifiedChatView({
@@ -333,6 +599,7 @@ export default function UnifiedChatView({
             <button
               type="button"
               onClick={() => setAttachError(null)}
+              aria-label="Dismiss error"
               className="shrink-0 opacity-80 hover:opacity-100 cursor-pointer"
             >
               <X className="h-3.5 w-3.5" />
@@ -379,6 +646,8 @@ export default function UnifiedChatView({
             <button
               key={s.id}
               type="button"
+              role="option"
+              aria-selected={false}
               onClick={() => insertSkillMention(s.id)}
               className="flex w-full items-center justify-between gap-3 rounded-lg px-2.5 py-2 text-left text-xs hover:bg-zinc-100 dark:hover:bg-white/[0.06] cursor-pointer"
             >
@@ -438,6 +707,7 @@ export default function UnifiedChatView({
               type="button"
               onClick={() => setPlusOpen((v) => !v)}
               aria-label="Add files, images, or share screen"
+              aria-haspopup="menu"
               aria-expanded={plusOpen}
               className="inline-flex h-8 w-8 items-center justify-center rounded-full text-[var(--stroke-ink-muted)] hover:bg-zinc-100 hover:text-zinc-950 dark:hover:bg-white/[0.08] dark:hover:text-white cursor-pointer"
             >
@@ -621,10 +891,12 @@ export default function UnifiedChatView({
       ) : (
         <>
           <div className="stroke-scrollbar relative z-10 flex-1 overflow-y-auto px-6 py-6">
-            <div className="mx-auto max-w-3xl space-y-6">
+            <div role="log" aria-label="Conversation messages" className="mx-auto max-w-3xl space-y-6">
               {messages.map((msg) => {
                 const isUser = msg.role === "user";
                 const showActivity = Boolean(expandedActivity[msg.id]);
+                const activityId = `activity-${msg.id}`;
+                const hasText = msg.text.trim().length > 0;
                 const badgeLabel = formatAgentBadge(msg.activeAgents, msg.escalated);
 
                 return (
@@ -658,7 +930,7 @@ export default function UnifiedChatView({
                         <div className="whitespace-pre-wrap break-words">{msg.text}</div>
                       </div>
                     ) : (
-                      <div className="w-full max-w-[92%] space-y-2 text-sm leading-relaxed text-zinc-900 dark:text-zinc-100">
+                      <div className="min-w-0 w-full max-w-[92%] space-y-2 text-sm leading-relaxed text-zinc-900 dark:text-zinc-100">
                         <div className="flex items-center gap-2 text-[11px]">
                           <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--stroke-border)] bg-white/60 px-2 py-0.5 font-medium text-zinc-700 dark:bg-white/[0.045] dark:text-zinc-300">
                             <span
@@ -668,20 +940,20 @@ export default function UnifiedChatView({
                             />
                             {badgeLabel}
                           </span>
-                          {msg.pending && (
-                            <span className="stroke-shimmer-text text-[11px]">thinking…</span>
+                          {msg.pending && hasText && (
+                            <span className="stroke-shimmer-text text-[11px]">streaming…</span>
                           )}
                           {msg.cancelled && (
                             <span className="text-[11px] text-[var(--stroke-ink-muted)]">
                               stopped
                             </span>
                           )}
-                          {!msg.pending && msg.text && (
+                          {!msg.pending && hasText && (
                             <button
                               type="button"
                               onClick={() => void copyMessage(msg.id, msg.text)}
-                              aria-label="Copy response"
-                              className="ml-auto rounded p-1 text-[var(--stroke-ink-muted)] opacity-0 group-hover:opacity-100 hover:bg-zinc-200/70 dark:hover:bg-white/[0.08] cursor-pointer"
+                              aria-label={copiedId === msg.id ? "Response copied" : "Copy response"}
+                              className="ml-auto rounded p-1 text-[var(--stroke-ink-muted)] opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:bg-zinc-200/70 dark:hover:bg-white/[0.08] cursor-pointer"
                             >
                               {copiedId === msg.id ? (
                                 <Check className="h-3 w-3 text-emerald-500" />
@@ -692,9 +964,33 @@ export default function UnifiedChatView({
                           )}
                         </div>
 
-                        <div className="whitespace-pre-wrap break-words text-[14px] leading-[1.68]">
-                          {msg.text || (msg.pending ? "" : "No output returned.")}
-                        </div>
+                        {msg.pending && !hasText ? (
+                          <div
+                            role="status"
+                            aria-live="polite"
+                            className="inline-flex items-center gap-2.5 py-0.5 text-[13.5px] text-[var(--stroke-ink-muted)]"
+                          >
+                            <span className="inline-flex items-center gap-1" aria-hidden="true">
+                              {[0, 180, 360].map((delay) => (
+                                <span
+                                  key={delay}
+                                  className="h-1.5 w-1.5 rounded-full bg-current opacity-40 animate-pulse"
+                                  style={{
+                                    animationDelay: `${delay}ms`,
+                                    animationDuration: "1.2s",
+                                  }}
+                                />
+                              ))}
+                            </span>
+                            <span className="stroke-shimmer-text">Thinking…</span>
+                          </div>
+                        ) : hasText ? (
+                          <MarkdownContent text={msg.text} />
+                        ) : (
+                          <div className="text-[14px] leading-[1.68] text-[var(--stroke-ink-muted)]">
+                            No output returned.
+                          </div>
+                        )}
 
                         {msg.authRequired && (
                           <button
@@ -711,23 +1007,30 @@ export default function UnifiedChatView({
                           <div className="pt-0.5">
                             <button
                               type="button"
+                              aria-expanded={showActivity}
+                              aria-controls={activityId}
                               onClick={() =>
                                 setExpandedActivity((prev) => ({
                                   ...prev,
                                   [msg.id]: !prev[msg.id],
                                 }))
                               }
-                              className="inline-flex items-center gap-1 text-[11px] text-[var(--stroke-ink-muted)] hover:text-zinc-900 dark:hover:text-zinc-200 cursor-pointer"
+                              className="inline-flex items-center gap-1 rounded px-1 py-0.5 -ml-1 text-[11px] text-[var(--stroke-ink-muted)] hover:text-zinc-900 dark:hover:text-zinc-200 cursor-pointer"
                             >
                               {showActivity ? (
                                 <ChevronDown className="h-3 w-3" />
                               ) : (
                                 <ChevronRight className="h-3 w-3" />
                               )}
-                              <span>Activity</span>
+                              <span>{msg.pending ? "Activity (live)" : "Activity"}</span>
                             </button>
                             {showActivity && (
-                              <pre className="stroke-scrollbar mt-1.5 max-h-48 overflow-auto rounded-xl border border-[var(--stroke-border)] bg-zinc-950/90 p-3 font-mono text-[11px] leading-relaxed text-zinc-400">
+                              <pre
+                                id={activityId}
+                                role="region"
+                                aria-label={msg.pending ? "Live agent activity" : "Agent activity"}
+                                className="stroke-scrollbar mt-1.5 max-h-52 overflow-auto whitespace-pre-wrap break-words rounded-xl border border-[var(--stroke-border)] bg-zinc-900/[0.04] p-3 font-mono text-[11px] leading-relaxed text-zinc-700 dark:bg-[#0d0d11] dark:text-zinc-400"
+                              >
                                 {msg.rawActivity}
                               </pre>
                             )}

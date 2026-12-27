@@ -12,6 +12,8 @@ use tokio::sync::broadcast;
 use uuid::Uuid;
 
 const MAX_BUFFER_BYTES: usize = 512 * 1024; // 512 KB rolling ring buffer per PTY
+pub const DEFAULT_PTY_ROWS: u16 = 34;
+pub const DEFAULT_PTY_COLS: u16 = 120;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -101,11 +103,15 @@ impl PtyManager {
             .map(|e| e.info.clone())
     }
 
-    pub fn read_history(&self, id: &str) -> Result<String, String> {
+    pub fn read_history_bytes(&self, id: &str) -> Result<Vec<u8>, String> {
         let map = self.sessions.lock();
         let entry = map.get(id).ok_or_else(|| format!("PTY session not found: {id}"))?;
         let buf = entry.history.lock();
-        let bytes: Vec<u8> = buf.iter().copied().collect();
+        Ok(buf.iter().copied().collect())
+    }
+
+    pub fn read_history(&self, id: &str) -> Result<String, String> {
+        let bytes = self.read_history_bytes(id)?;
         Ok(String::from_utf8_lossy(&bytes).to_string())
     }
 
@@ -176,8 +182,8 @@ impl PtyManager {
         let pty_system = native_pty_system();
         let pair = pty_system
             .openpty(PtySize {
-                rows: 34,
-                cols: 120,
+                rows: DEFAULT_PTY_ROWS,
+                cols: DEFAULT_PTY_COLS,
                 pixel_width: 0,
                 pixel_height: 0,
             })

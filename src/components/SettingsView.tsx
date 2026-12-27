@@ -822,7 +822,7 @@ export default function SettingsView(props: SettingsViewProps) {
                             ? `Downloading Stroke v${updateInfo?.latestVersion ?? ""}…`
                             : updateInfo?.updateAvailable
                               ? `Stroke v${updateInfo.latestVersion} is available`
-                              : `Stroke v${updateInfo?.currentVersion ?? "1.2.3"}`}
+                              : `Stroke v${updateInfo?.currentVersion ?? "1.2.4"}`}
                       </div>
                       <p className="mt-1 text-xs text-[var(--stroke-ink-muted)]">
                         {updatePhase === "ready"
@@ -956,7 +956,7 @@ export default function SettingsView(props: SettingsViewProps) {
                       </p>
                     </div>
                     <span className="shrink-0 rounded-full border border-[var(--stroke-border)] px-2.5 py-0.5 font-mono text-[10.5px] text-[var(--stroke-ink-muted)]">
-                      v{updateInfo?.currentVersion ?? "1.2.3"}
+                      v{updateInfo?.currentVersion ?? "1.2.4"}
                     </span>
                   </div>
 

@@ -138,6 +138,8 @@ function MainStrokeApp() {
   const workspaceLoadedRef = useRef(false);
   const bootedRef = useRef(false);
   const activeConversationIdRef = useRef<string | null>(null);
+  const messageConvMapRef = useRef<Map<string, string>>(new Map());
+  const activeTurnConvIdRef = useRef<string | null>(null);
 
   // Runtime state
   const [sessions, setSessions] = useState<PtySessionInfo[]>([]);
@@ -316,8 +318,8 @@ function MainStrokeApp() {
         }
         pendingUpdateRef.current = null;
         setUpdateInfo({
-          currentVersion: "1.2.3",
-          latestVersion: "1.2.3",
+          currentVersion: "1.2.4",
+          latestVersion: "1.2.4",
           updateAvailable: false,
           releaseUrl: "https://github.com/AyanshShrivastava/stroke/releases/latest",
           assetName: null,
@@ -426,24 +428,34 @@ function MainStrokeApp() {
       .then((fn) => unlisteners.push(fn));
     void strokeApi
       .onChatStream((ev) => {
-        const targetId = activeConversationIdRef.current;
-        if (!targetId) return;
+        const targetId =
+          messageConvMapRef.current.get(ev.messageId) ??
+          activeTurnConvIdRef.current ??
+          activeConversationIdRef.current;
+        if (!targetId) {
+          if (ev.done) setSending(false);
+          return;
+        }
         const now = new Date().toISOString();
         setConversations((prev) =>
           prev.map((conv) => {
             if (conv.id !== targetId) return conv;
             const msgs = [...conv.messages];
             const idx = msgs.findIndex((m) => m.id === ev.messageId);
+            const prevMsg = idx >= 0 ? msgs[idx] : null;
+            // Avoid flickering empty updates over already-streamed prose or trace mid-turn
+            const nextText = ev.done ? ev.text : ev.text || prevMsg?.text || "";
+            const nextActivity = ev.rawActivity || prevMsg?.rawActivity || null;
             const updated: SavedChatMessage = {
               id: ev.messageId,
               role: "assistant",
-              text: ev.text,
-              rawActivity: ev.rawActivity || null,
+              text: nextText,
+              rawActivity: nextActivity,
               agentId: ev.agentId,
               activeAgents: ev.activeAgents,
               escalated: ev.escalated,
               authRequired: ev.authRequired,
-              timestamp: now,
+              timestamp: prevMsg?.timestamp ?? now,
               skillsMentioned: null,
               attachments: null,
             };
@@ -453,7 +465,13 @@ function MainStrokeApp() {
           })
         );
         if (ev.escalated) void refreshA2a();
-        if (ev.done) setSending(false);
+        if (ev.done) {
+          messageConvMapRef.current.delete(ev.messageId);
+          if (activeTurnConvIdRef.current === targetId) {
+            activeTurnConvIdRef.current = null;
+          }
+          setSending(false);
+        }
       })
       .then((fn) => unlisteners.push(fn));
     return () => {
@@ -676,11 +694,14 @@ function MainStrokeApp() {
       );
     }
 
+    activeTurnConvIdRef.current = convId;
     try {
       const res = await strokeApi.chatSubmit(prompt, settings.routingMode, attachments);
+      messageConvMapRef.current.set(res.messageId, convId);
       await refreshPtys();
       if (res.escalated) void refreshA2a();
     } catch (e) {
+      activeTurnConvIdRef.current = null;
       setChatError(String(e));
       setSending(false);
     }
